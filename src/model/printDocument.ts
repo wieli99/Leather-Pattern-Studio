@@ -23,6 +23,13 @@ export function printDocument(document: Doc, layout: PrintLayout): Doc {
   };
 }
 
+/** JSON with sorted keys: parsing a project may reorder fields without changing them. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]))
+    : item);
+}
+
 /** Keep untouched linked placements; materialize edits and additions as local snapshots. */
 export function applyPrintDocument(layout: PrintLayout, original: Doc, next: Doc): PrintLayout {
   const groups = new Map(printRows(layout).filter(row => row.node.kind === "group").map(row => [row.node.id, row.node]));
@@ -35,8 +42,8 @@ export function applyPrintDocument(layout: PrintLayout, original: Doc, next: Doc
     instances: next.shapes.map((shape: Shape) => {
       const old = layout.instances.find(item => item.id === shape.id);
       const groups = (next.stitchGroups ?? []).filter(group => group.shapeId === shape.id);
-      if (old && JSON.stringify(original.shapes.find(item => item.id === shape.id)) === JSON.stringify(shape)
-        && JSON.stringify((original.stitchGroups ?? []).filter(group => group.shapeId === shape.id)) === JSON.stringify(groups)) return old;
+      if (old && canonical(original.shapes.find(item => item.id === shape.id)) === canonical(shape)
+        && canonical((original.stitchGroups ?? []).filter(group => group.shapeId === shape.id)) === canonical(groups)) return old;
       const matrix = shapeMatrix(shape);
       const position = applyMatrix(matrix, localCenter(shape));
       return {

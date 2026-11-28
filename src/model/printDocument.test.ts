@@ -58,6 +58,18 @@ it("preserves linked folder membership metadata when adding native print objects
   expect(result.instances[1].snapshot).toBeDefined();
 });
 
+it("keeps linked copies linked when a drawn object is validated before saving", () => {
+  const rectangle: Shape = { id: "panel", name: "Panel", kind: "rectangle", points: [{x: 0,y: 0},{x: 100,y: 72}], radius: 6, rotation: 0 };
+  const ruler: Shape = { id: "ruler", name: "Ruler", kind: "size-ruler", points: [{x: 10,y: 150},{x: 110,y: 150}], radius: 0, rotation: 0 };
+  const linked: PrintLayout = { ...layout, instances: [{id: "instance", sourceId: rectangle.id, x: 100, y: 100, rotation: 0}] };
+  const original = printDocument({ ...emptyDocument(), shapes: [rectangle] }, linked);
+  // The print workspace parses each drawn document, which can reorder shape fields.
+  const next = parseProject(JSON.stringify({ ...original, shapes: [...original.shapes, ruler], objectTree: [...original.objectTree!, {kind: "object", id: ruler.id}] }));
+  const result = applyPrintDocument(linked, original, next);
+  expect(result.instances.find(item => item.id === "instance")).toBe(linked.instances[0]);
+  expect(result.instances.find(item => item.id === ruler.id)?.snapshot).toBeDefined();
+});
+
 it("keeps stitching identifiers stable through repeated independent edits", () => {
   const rectangle: Shape = { ...shape, kind: "rectangle", text: undefined };
   const document = { ...emptyDocument(), shapes: [rectangle], stitchGroups: [{

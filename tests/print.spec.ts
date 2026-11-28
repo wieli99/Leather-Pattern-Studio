@@ -1417,6 +1417,25 @@ test("unlink buttons freeze imported objects and folders with undo and persisten
 });
 
 
+test("drawing a size guide keeps imported copies linked to their source", async ({ page }) => {
+  await load(page);
+  await create(page);
+  await page.getByRole("button", { name: "Import Piece", exact: true }).click();
+  const tree = page.getByLabel("Print object tree");
+  await expect(tree.getByRole("button", { name: "Unlink print Piece", exact: true })).toBeEnabled();
+  const canvas = page.getByLabel("Print layout canvas");
+  await page.getByRole("button", { name: "Measurements (D)", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitemradio", { name: "Ruler size guide", exact: true }).click();
+  await canvas.click({ position: { x: 180, y: 400 } });
+  await canvas.click({ position: { x: 380, y: 400 } });
+  await expect(page.locator(".print-workspace .object-properties")).toBeVisible();
+  await expect(tree.getByRole("button", { name: "Unlink print Piece", exact: true })).toBeEnabled();
+  const saved = await save(page);
+  const instances = saved.printLayouts[0].instances;
+  expect(instances).toHaveLength(2);
+  expect(instances.find((item: { sourceId: string }) => item.sourceId === "piece")).not.toHaveProperty("snapshot");
+});
+
 test("detached print copies duplicate and paste after their Model source is deleted", async ({ page }) => {
   await load(page);
   await create(page);
