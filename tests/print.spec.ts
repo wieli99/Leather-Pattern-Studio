@@ -888,14 +888,24 @@ test("dropping a moved object retains its final preview while the worker commits
   await page.getByRole("button", { name: "Import Piece", exact: true }).click();
   const canvas = page.getByLabel("Print layout canvas"),
     box = (await canvas.boundingBox())!;
+  // The darkest red value in a short column across the piece's top edge, so
+  // engine-specific subpixel placement of the 1px outline cannot miss it.
   const sample = () =>
     canvas.evaluate((el) => {
       const c = el as HTMLCanvasElement,
-        ratio = c.width / c.clientWidth;
-      return c
-        .getContext("2d")!
-        .getImageData(Math.round(260 * ratio), Math.round(307 * ratio), 1, 1)
-        .data[0];
+        ratio = c.width / c.clientWidth,
+        data = c
+          .getContext("2d")!
+          .getImageData(
+            Math.round(260 * ratio),
+            Math.round(302 * ratio),
+            1,
+            Math.round(11 * ratio),
+          ).data;
+      let darkest = 255;
+      for (let i = 0; i < data.length; i += 4)
+        darkest = Math.min(darkest, data[i]);
+      return darkest;
     });
   await expect.poll(sample).toBeLessThan(240);
   await page.evaluate(() => {
@@ -917,12 +927,18 @@ test("dropping a moved object retains its final preview while the worker commits
       result: number[] = [];
     for (let i = 0; i < 8; i++) {
       await new Promise(requestAnimationFrame);
-      result.push(
-        c
-          .getContext("2d")!
-          .getImageData(Math.round(260 * ratio), Math.round(307 * ratio), 1, 1)
-          .data[0],
-      );
+      const data = c
+        .getContext("2d")!
+        .getImageData(
+          Math.round(260 * ratio),
+          Math.round(302 * ratio),
+          1,
+          Math.round(11 * ratio),
+        ).data;
+      let darkest = 255;
+      for (let j = 0; j < data.length; j += 4)
+        darkest = Math.min(darkest, data[j]);
+      result.push(darkest);
     }
     return result;
   });
