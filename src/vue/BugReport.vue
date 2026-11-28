@@ -3,7 +3,7 @@ import { openExternal, saveArtifact } from "../platform";
 import { computed, ref } from "vue";
 import { editor } from "../editor/instance";
 import { bugReport } from "../editor/bugReport";
-const props = defineProps<{ printActive: boolean; iconOnly?: boolean }>();
+const props = defineProps<{ printActive: boolean; iconOnly?: boolean; headless?: boolean }>();
 const dialog = ref<HTMLDialogElement>();
 const includeProject = ref(true), includeSystem = ref(true);
 const project = ref<string>(), context = ref(""), system = ref(""), error = ref("");
@@ -30,7 +30,7 @@ function download() {
 }
 </script>
 <template>
-  <button :class="{ 'bug-icon-button': iconOnly }" @click="open" aria-label="Report a bug" title="Report a bug">
+  <button v-if="!headless" :class="{ 'bug-icon-button': iconOnly }" @click="open" aria-label="Report a bug" title="Report a bug">
     <svg v-if="iconOnly" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <path d="m8 3 2 3m6-3-2 3M4 9l4 2m12-2-4 2M3 15h5m13 0h-5M5 21l4-3m10 3-4-3" />
       <rect x="8" y="6" width="8" height="15" rx="4" /><path d="M8 11h8m-4 0v10" />
@@ -78,7 +78,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
   width: 24px;
   height: 24px;
   padding: 4px;
-  margin-left: -12px;
   background: transparent;
   color: var(--muted);
 }

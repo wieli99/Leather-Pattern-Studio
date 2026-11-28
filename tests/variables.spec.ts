@@ -344,9 +344,10 @@ test("construction fields link sizes and report fields used once", async ({ page
   await expect(width).toHaveValue("50");
 
   // A path segment cannot stay linked: {name} is refused, {=name} copies the value once.
+  // Stay left of the pinned Variables popover, which opens over the canvas's bottom center.
   await page.getByRole("button", { name: "Polyline (P)", exact: true }).click();
-  await canvas.click({ position: { x: 200, y: 450 } });
-  await canvas.hover({ position: { x: 300, y: 500 } });
+  await canvas.click({ position: { x: 60, y: 250 } });
+  await canvas.hover({ position: { x: 160, y: 300 } });
   await page.keyboard.press("Tab");
   const length = page.locator(".construction-measurements input").first();
   await page.keyboard.type("{card_w}");
@@ -360,7 +361,7 @@ test("construction fields link sizes and report fields used once", async ({ page
   await page.keyboard.press("Tab");
   await expect(length).toHaveValue("{=card_w}");
   await page.keyboard.press("Enter");
-  await canvas.click({ position: { x: 320, y: 560 } });
+  await canvas.click({ position: { x: 100, y: 380 } });
   await page.keyboard.press("Enter");
   await expect(page.locator(".objects .object-select")).toHaveCount(2);
 });
@@ -408,9 +409,12 @@ test("choosing a tool right after editing a variable keeps the edited model", as
   await width.press("Enter");
   await expect(width).toHaveValue("50");
 
-  // Click a tool straight from the value field: the edit commits before the tool starts.
+  // Choose a tool straight from the value field: the edit commits before the tool starts.
+  // The pinned popover covers the toolbox under it, so focus leaves the row as a click would.
   await w.fill("60");
-  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const move = page.getByRole("button", { name: "Move", exact: true });
+  await move.focus();
+  await move.press("Enter");
   await expect(page.getByText("Apply or cancel the active tool to edit variables.")).toBeVisible();
   await expect(w).toBeDisabled();
   // The pinned popover can cover the tool's buttons; use the keyboard.

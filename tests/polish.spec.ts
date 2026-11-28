@@ -160,8 +160,15 @@ test("edge tabs persist, settings center, and themes remain selectable", async (
   await expect(
     page.getByRole("button", { name: "Properties", exact: true }),
   ).toHaveCount(0);
-  const controls = (await page.locator(".center-settings").boundingBox())!;
-  expect(Math.abs(controls.x + controls.width / 2 - 640)).toBeLessThan(2);
+  // Footer settings share the canvas axis with the status-bar edge tab, not the window center.
+  const center = async (selector: string) => {
+    const box = (await page.locator(selector).boundingBox())!;
+    return box.x + box.width / 2;
+  };
+  const canvasCenter = await center(".workspace > .viewport");
+  expect(Math.abs(canvasCenter - 640)).toBeGreaterThan(20);
+  await expect.poll(() => center(".center-settings")).toBeCloseTo(canvasCenter, 0);
+  expect(Math.abs((await center(".edge-bottom")) - canvasCenter)).toBeLessThan(2);
   await page.screenshot({ path: info.outputPath("panel-tabs.png") });
 });
 test("keyboard cycling and long press open tool variants; info is accessible", async ({
