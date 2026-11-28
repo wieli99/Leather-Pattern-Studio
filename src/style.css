@@ -605,9 +605,10 @@ nav button[aria-pressed="true"] {
   border-bottom: 0;
   border-radius: 5px 5px 0 0;
 }
+/* Centered under the canvas, in line with the status-bar edge tab; AppFooter measures the axis. */
 .center-settings {
   position: absolute;
-  left: 50%;
+  left: var(--center-x, 50%);
   top: 50%;
   transform: translate(-50%, -50%);
   display: flex;
@@ -619,7 +620,7 @@ footer {
 }
 .status-message {
   min-width: 0;
-  max-width: 30%;
+  max-width: var(--status-max, 30%);
 }
 .cursor-coordinates {
   margin-left: auto;
@@ -631,17 +632,9 @@ footer {
   gap: 8px;
   white-space: nowrap;
 }
-/* Keep the notice clear of the centered snap settings; the status text yields. */
-footer:has(.measurements-hidden-notice) .status-message {
-  max-width: calc(50% - 134px - 270px);
-}
 .measurements-hidden-notice button {
   padding: 2px 8px;
   font-size: 11px;
-}
-.app-version {
-  flex-shrink: 0;
-  white-space: nowrap;
 }
 
 .edge-tab {
@@ -658,16 +651,6 @@ footer:has(.measurements-hidden-notice) .status-message {
   height: 18px;
   transform: translateX(-50%);
 }
-/* SnapToggles in Print's status bar; global because the labels render in a child component. */
-.print-status label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-/* Print draws its status bar over the canvas. */
-.edge-bottom.above-status {
-  bottom: 32px;
-}
 /* Compact-layout and touch affordances; src/responsive.css shows them on phones and touch screens. */
 .edge-icon,
 .header-more,
@@ -683,12 +666,16 @@ footer:has(.measurements-hidden-notice) .status-message {
     flex-wrap: wrap;
     align-content: space-around;
   }
+  /* Own row, still centered under the canvas: unequal side padding shifts the centered group. */
   .center-settings {
     position: static;
     transform: none;
     order: 3;
+    box-sizing: border-box;
     width: 100%;
     justify-content: center;
+    padding-left: max(0px, calc(var(--center-shift, 0px) * 2));
+    padding-right: max(0px, calc(var(--center-shift, 0px) * -2));
   }
   .status-message,
   footer:has(.measurements-hidden-notice) .status-message {
@@ -985,9 +972,6 @@ aside .actions {
 }
 aside .inspector-hint > p { font-weight: 600; }
 aside .inspector-hint dd { opacity: .8; }
-
-.header-actions .feedback-link { color: inherit; text-decoration: none; border-radius: 4px; }
-.header-actions .feedback-link:hover { background: var(--border); }
 
 /* Stitch settings remain above their wider operation toolbar. */
 .transform-overlay:has(.stitch-toolbar) { flex-direction:column; }

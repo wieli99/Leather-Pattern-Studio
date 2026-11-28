@@ -3,8 +3,6 @@
 const props = defineProps<{
   /** Runs before the sidebar closes or opens, e.g. to commit a property being typed. */
   beforePanelToggle?: () => unknown;
-  /** Lifts the status-bar toggle above a status bar drawn over the canvas. */
-  aboveStatus?: boolean;
 }>();
 const left = defineModel<boolean>("left", { required: true });
 const panel = defineModel<boolean>("panel", { required: true });
@@ -38,7 +36,6 @@ function togglePanel() {
   </button>
   <button
     class="edge-tab edge-bottom"
-    :class="{ 'above-status': aboveStatus && bottom }"
     :aria-label="bottom ? 'Hide status bar' : 'Show status bar'"
     :aria-expanded="bottom"
     @click="bottom = !bottom"

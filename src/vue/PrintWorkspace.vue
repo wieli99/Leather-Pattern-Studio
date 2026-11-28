@@ -17,7 +17,6 @@ import { transformHeading, transformHelp } from "./transformText";
 import { automaticPivot, type PivotMode } from "../model/pivot";
 import ToolRail from "./ToolRail.vue";
 import RailButton from "./RailButton.vue";
-const appVersion = __APP_VERSION__;
 import { Controller } from "../editor/controller";
 import { printDocument, applyPrintDocument } from "../model/printDocument";
 import { parseProject } from "../model/project";
@@ -32,6 +31,7 @@ import RailHistoryButtons from "./RailHistoryButtons.vue";
 import EdgeTabs from "./EdgeTabs.vue";
 import { closeSidebarForTools } from "./useCompactLayout";
 import SnapToggles from "./SnapToggles.vue";
+import AppFooter from "./AppFooter.vue";
 import {
   drawRotationGizmo,
   drawPivotPoint,
@@ -3444,7 +3444,6 @@ defineExpose({
         v-model:left="left"
         v-model:panel="panel"
         v-model:bottom="bottom"
-        above-status
         :before-panel-toggle="() => drawing.finishProperty()"
       />
       <canvas ref="previewCanvas" class="drawing-preview" aria-hidden="true" />
@@ -3551,19 +3550,6 @@ defineExpose({
         </template>
         <p v-if="error" role="alert">{{ error }}</p>
       </ToolPopover>
-      <div v-if="bottom" class="print-status">
-        <span
-          >{{ formatLength(layout.width, layout.units) }} ×
-          {{ formatLength(layout.height, layout.units) }}
-          {{ layout.units === "mm" ? "mm" : "in" }} ·
-          {{ layout.pages.length }} pages</span
-        >
-        <div class="center-settings">
-          <SnapToggles v-model:grid="snap" v-model:objects="objectSnap" />
-        </div>
-        <span style="margin-left: auto">{{ Math.round(zoom * 100) }}%</span>
-        <span class="app-version" title="Application version">v{{ appVersion }}</span>
-      </div>
     </div>
     <aside v-if="panel" aria-label="Print objects and settings">
       <p v-if="!creating && !error && tool === 'select' && drawingState.message !== 'Ready'" role="status">{{ drawingState.message }}</p>
@@ -3780,6 +3766,18 @@ defineExpose({
       </p>
     </aside>
   </section>
+  <AppFooter v-if="layout && bottom" class="print-status" print-active canvas=".print-canvas">
+    <span class="status-message"
+      >{{ formatLength(layout.width, layout.units) }} ×
+      {{ formatLength(layout.height, layout.units) }}
+      {{ layout.units === "mm" ? "mm" : "in" }} ·
+      {{ layout.pages.length }} pages</span
+    >
+    <div class="center-settings">
+      <SnapToggles v-model:grid="snap" v-model:objects="objectSnap" />
+    </div>
+    <span class="print-zoom">{{ Math.round(zoom * 100) }}%</span>
+  </AppFooter>
   <PrintExport
     v-if="layout"
     :open="exporting"
@@ -4008,19 +4006,8 @@ h3 {
   flex-direction: column;
   gap: 4px;
 }
-.print-status {
-  min-height: 32px;
-  box-sizing: border-box;
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  padding: 6px 10px;
-  background: var(--panel, #20252c);
-  font-size: 11px;
+.print-zoom {
+  margin-left: auto;
 }
 .print-help {
   font-size: 12px;

@@ -34,13 +34,12 @@ import PanelSection from "./PanelSection.vue";
 import Settings from "./Settings.vue";
 import Variables from "./Variables.vue";
 import StatusBar from "./StatusBar.vue";
-import BugReport from "./BugReport.vue";
+import AppFooter from "./AppFooter.vue";
 import ImageImport from "./ImageImport.vue";
 
 import { tools } from "./tools";
 import { handleShortcut, handleClipboard } from "./shortcuts";
 const printActive = ref(false);
-const appVersion = __APP_VERSION__;
 const printWorkspace = ref<InstanceType<typeof PrintWorkspace>>();
 const importReviewOpen = ref(false);
 let allowDesktopClose = false;
@@ -373,7 +372,7 @@ onMounted(() => {
       <span>An update is ready. Save your project before reloading.</span>
       <button @click="reload">Reload</button>
     </div>
-    <footer v-if="bottom && !printActive">
+    <AppFooter v-if="bottom && !printActive" :print-active="false" canvas=".workspace > .viewport">
       <StatusBar />
       <span v-if="e.measurementObjectsHidden" class="measurements-hidden-notice" role="status">
         Measurements hidden
@@ -385,8 +384,6 @@ onMounted(() => {
         <Settings />
       </div>
       <StatusBar coordinates />
-      <span class="app-version" title="Application version">v{{ appVersion }}</span>
-      <BugReport :print-active="printActive" icon-only />
-    </footer>
+    </AppFooter>
   </main>
 </template>

@@ -46,8 +46,7 @@
     width: 40px;
     flex-basis: 40px;
   }
-  footer label input[type="checkbox"],
-  .print-status label input[type="checkbox"] {
+  footer label input[type="checkbox"] {
     width: 20px;
     height: 20px;
   }
@@ -67,7 +66,8 @@
     user-select: none;
   }
   .popover-pin,
-  .bug-icon-button {
+  .bug-icon-button,
+  .feedback-icon-button {
     min-width: 36px;
     min-height: 36px;
   }
@@ -155,9 +155,7 @@
   /* !important: hidden controls must stay hidden over their components' own scoped display. */
   footer .cursor-coordinates,
   footer .cursor-coordinates + span,
-  footer .app-version,
-  footer .bug-icon-button,
-  .print-status .app-version {
+  .footer-links {
     display: none !important;
   }
   .status-message,
@@ -172,16 +170,10 @@
     width: auto;
     max-width: 100%;
     justify-content: flex-start;
+    padding: 0;
     gap: 12px;
     overflow-x: auto;
     scrollbar-width: none;
-  }
-  .print-status {
-    flex-wrap: wrap;
-    row-gap: 4px;
-  }
-  .print-status .center-settings {
-    width: auto;
   }
 
   /* Tool settings: a full-width sheet above the bottom tool bar, kept inside the canvas. */

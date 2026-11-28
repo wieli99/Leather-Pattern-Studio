@@ -15,9 +15,10 @@ import {
 import { editor } from "../editor/instance";
 import { useEditor } from "./useEditor";
 import BugReport from "./BugReport.vue";
+import { openExternal } from "../platform";
+import { feedbackUrl } from "./feedback";
 const props = defineProps<{ printActive: boolean; nativeSaving: boolean; exportPrint: () => unknown }>();
 const e = useEditor();
-const feedbackUrl = "https://github.com/wieli99/Leather-Pattern-Studio/discussions";
 const bugReport = ref<InstanceType<typeof BugReport>>();
 interface Action { id: string; label: string; title?: string; run: () => unknown }
 const actions = computed<Action[]>(() => [
@@ -40,14 +41,7 @@ const menuActions = computed(() => actions.value.filter((action) => action.id !=
     >
       {{ action.label }}
     </button>
-    <BugReport ref="bugReport" :print-active="printActive" />
-    <a
-      class="feedback-link"
-      :href="feedbackUrl"
-      target="_blank"
-      rel="noopener noreferrer"
-      title="Share feedback on GitHub (opens in a new tab)"
-    >Feedback</a>
+    <BugReport ref="bugReport" :print-active="printActive" headless />
     <a
       href="/manual/index.html"
       target="_blank"
@@ -74,9 +68,7 @@ const menuActions = computed(() => actions.value.filter((action) => action.id !=
           </DropdownMenuItem>
           <DropdownMenuSeparator class="menu-separator" />
           <DropdownMenuItem @select="bugReport?.open()">Report a bug</DropdownMenuItem>
-          <DropdownMenuItem as-child>
-            <a :href="feedbackUrl" target="_blank" rel="noopener noreferrer">Feedback</a>
-          </DropdownMenuItem>
+          <DropdownMenuItem @select="openExternal(feedbackUrl)">Feedback</DropdownMenuItem>
           <DropdownMenuItem as-child>
             <a href="/manual/index.html" target="_blank" rel="noopener">User manual</a>
           </DropdownMenuItem>

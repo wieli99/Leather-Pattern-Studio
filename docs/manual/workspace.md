@@ -69,4 +69,4 @@ Use a result’s **…** menu or right-click it to open its documentation or add
 
 ## Feedback and bug reports
 
-Use **Feedback** in the header for ideas and discussion. Use **Report a bug** for problems; see [reporting a bug](#troubleshooting/report-a-bug). Both require an internet connection.
+In the status bar of either workspace, the chat icon to the right of the version number opens **Feedback** for ideas and discussion, and the bug icon opens **Report a bug** for problems; see [reporting a bug](#troubleshooting/report-a-bug). On phones and narrow windows, both are in the header's **More actions** menu instead. Both require an internet connection.

@@ -28,7 +28,7 @@ Export a PDF from a print layout, print at Actual size / 100%, and disable Fit t
 The editor is a 2D pattern workspace. In Model, choose **Import image**, select an SVG, then choose **Convert to editable geometry** or **Import as image**. Editable conversion starts with **Detect stitching lines** checked. Review the supported subset and omissions in [Files](#files/editable-svg-import). Join, Subtract, Intersect and Exclude support closed-outline boolean operations, including curves and holes. Open-path Join has separate endpoint-joining requirements. See [Join](#transforms/join) and [boolean tools](#transforms/subtract-intersect-and-exclude) for supported selections.
 
 ## Report a bug
-Click **Report a bug** beside Help in either workspace, or the bug icon to the right of the version number in the drawing footer. Project JSON and system information are enabled by default; turn either off to exclude it. The project snapshot includes committed unsaved changes, but not unfinished gestures. Reporting does not save or modify your project.
+Click the bug icon to the right of the version number in the status bar of either workspace. On phones and narrow windows, choose **Report a bug** from the header's **More actions** menu. Project JSON and system information are enabled by default; turn either off to exclude it. The project snapshot includes committed unsaved changes, but not unfinished gestures. Reporting does not save or modify your project.
 
 Click **Open GitHub issue**, fill in reproduction steps, expected and actual behavior, frequency, and any screenshots, then submit on GitHub. A GitHub account and internet connection are required. Submitted reports are public, including any project text or embedded images you include.
 
