@@ -110,9 +110,10 @@ import { Core, type Snapshot } from "./core";
 import { calibrateImage, hasGeometryBinding, minCalibrationSpan, pointInImage } from "../model/imageCalibration";
 import { idleStitchOperation, idleStitchSession, type AlignSession, type ArraySession, type CalibrationSession, type OffsetSession, type StitchSession, type TransformSession, type TransformTool, type TrimSession } from "./toolSessions";
 import { ProjectFiles, recovery, type Recovery } from "./persistence";
+// Frozen: comparing documents must not migrate stitching, e.g. the flattened holes of print scenes.
 const fingerprint = (doc: Doc) => {
   const tree = reconcileObjectTree(doc.objectTree ?? objectTreeFromShapes(doc.shapes), doc.shapes);
-  return JSON.stringify(parseProject(JSON.stringify({ ...doc, objectTree: tree, shapes: treeInDrawingOrder(tree, doc.shapes) })));
+  return JSON.stringify(parseProject(JSON.stringify({ ...doc, objectTree: tree, shapes: treeInDrawingOrder(tree, doc.shapes) }), { frozen: true }));
 };
 export type ToolSession = "stitch" | "array" | "path-copy" | "boolean" | "trim" | "offset" | "align" | "calibration" | "transform";
 /** Transforms that apply to detached segments; Corners needs whole objects. */
@@ -223,6 +224,9 @@ export class Controller {
   }
   /** False for scenes such as print layouts, where formulas are used once instead. */
   linksEnabled = true;
+  /** Print scenes carry receivers' flattened holes; only Model documents migrate legacy stitching. */
+  frozenParsing = false;
+  parse(text: string) { return parseProject(text, { frozen: this.frozenParsing }); }
   /** Object, group or text name with `{name}` placeholders resolved. */
   displayName(template: string) {
     return displayTemplate(template, this.variableDocument.variables);
@@ -452,7 +456,7 @@ export class Controller {
         return copy ? [{ kind: "object" as const, id: copy.id }, node] : [node];
       });
       const next = { ...this.document, shapes: [...this.document.shapes, ...copies.map(c => c.shape)], objectTree: insert(this.tree) };
-      parseProject(JSON.stringify(this.normalizeTree(next)));
+      this.parse(JSON.stringify(this.normalizeTree(next)));
       offset.draft = next;
       offset.ids = copies.map(c => c.shape.id);
       offset.error = "";
@@ -608,7 +612,7 @@ export class Controller {
       else {
         try {
           const next = { ...this.document, shapes: this.document.shapes.map(s => s.id === image.id ? result : s) };
-          parseProject(JSON.stringify(next));
+          this.parse(JSON.stringify(next));
           run.draft = next;
           this.preview = next;
         } catch (error) {
@@ -688,7 +692,7 @@ export class Controller {
     if (this.transform?.tool === "mirror" && !this.transform.mirror.axis) return false;
     if (!this.preview) return !this.transformError;
     try {
-      parseProject(JSON.stringify(this.normalizeTree(this.preview)));
+      this.parse(JSON.stringify(this.normalizeTree(this.preview)));
       return !this.transformError;
     } catch {
       return false;
@@ -892,7 +896,7 @@ export class Controller {
     next = reconcileStitches(next, baseline);
     if (this.transform) this.transform.draft = next;
     try {
-      parseProject(JSON.stringify(this.normalizeTree(next)));
+      this.parse(JSON.stringify(this.normalizeTree(next)));
       this.transformError = "";
       this.preview = next;
       this.centerAutomaticPivot();
@@ -2043,7 +2047,7 @@ export class Controller {
       if (this.stitch.original && this.stitch.draft) {
         const draft = this.stitch.draft;
         this.stitchSettings = { ...draft.settings };
-        this.document = parseProject(
+        this.document = this.parse(
           JSON.stringify({
             ...this.document,
             stitchGroups: this.stitchGroups.map((g) =>
@@ -2383,7 +2387,7 @@ export class Controller {
     }
     if (this.stitch.original) {
       try {
-        this.document = parseProject(
+        this.document = this.parse(
           JSON.stringify(this.normalizeTree(reconcileStitches(document, this.document))),
         );
         this.notify();
@@ -2397,7 +2401,7 @@ export class Controller {
     try {
       // Direct edits that change a linked property end that link; undo restores it.
       const { doc: unlinked, removed } = pruneBindings(this.syncTextBoxes(document));
-      const validated = parseProject(
+      const validated = this.parse(
         JSON.stringify(this.normalizeTree(reconcileStitches(unlinked, this.document))),
       );
       this.pendingDocument = validated;
@@ -3413,7 +3417,7 @@ export class Controller {
       for (const matrix of matrices)
         next = this.duplicatePlacement(next, ids, matrix, this.selectedGroups);
       const normalized = this.normalizeTree(next);
-      parseProject(JSON.stringify(normalized));
+      this.parse(JSON.stringify(normalized));
       this.preview = normalized;
     } catch (error) {
       state.error = error instanceof Error ? error.message : String(error);
@@ -3653,7 +3657,7 @@ export class Controller {
               : [s],
         ),
       });
-      parseProject(JSON.stringify(trim.draft));
+      this.parse(JSON.stringify(trim.draft));
       this.preview = trim.draft;
     } catch (error) {
       run.error =
@@ -3848,7 +3852,7 @@ export class Controller {
     const refs = this.segmentSelection;
     const { document, ids } = this.splitSegmentSelection();
     try {
-      parseProject(JSON.stringify(this.normalizeTree(reconcileStitches(document, this.document))));
+      this.parse(JSON.stringify(this.normalizeTree(reconcileStitches(document, this.document))));
     } catch (error) { this.fail(error); return; }
     this.segmentHover = null;
     this.mode = "select";
@@ -4454,7 +4458,7 @@ export class Controller {
       if (shapes) {
         try {
           const next = reconcileStitches({ ...baseline, shapes }, baseline);
-          parseProject(JSON.stringify(this.normalizeTree(next)));
+          this.parse(JSON.stringify(this.normalizeTree(next)));
           const changed = baseline.shapes.find(shape => !next.shapes.some(part => part.id === shape.id && JSON.stringify(part) === JSON.stringify(shape)));
           if (changed) for (const part of next.shapes.filter(part => !baseline.shapes.some(old => old.id === part.id)))
             trim.owners.set(part.id, trim.owners.get(changed.id) ?? changed.id);
@@ -5257,7 +5261,7 @@ export class Controller {
         ...this.document,
         shapes: [...this.document.shapes, linked],
       };
-      parseProject(JSON.stringify(this.normalizeTree(next)));
+      this.parse(JSON.stringify(this.normalizeTree(next)));
       this.pending = [];
       this.pendingHandles = [];
       this.smartGuides = [];
@@ -5435,7 +5439,7 @@ export class Controller {
     const { doc, problems } = recompute(changed, (id) => this.isLocked(id));
     if (problems.length) return problems[0].message;
     try {
-      session.next = parseProject(JSON.stringify(this.syncTextBoxes(doc)));
+      session.next = this.parse(JSON.stringify(this.syncTextBoxes(doc)));
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
@@ -5444,7 +5448,7 @@ export class Controller {
   /** Preview inside a property session, otherwise commit as one history step. */
   private async applyPropertyDocument(build: () => Doc, onError?: (error: unknown) => void) {
     try {
-      const next = parseProject(JSON.stringify(this.syncTextBoxes(build())));
+      const next = this.parse(JSON.stringify(this.syncTextBoxes(build())));
       if (this.propertySession) {
         const session = this.propertySession,
           previous = { next: session.next, preview: this.preview };

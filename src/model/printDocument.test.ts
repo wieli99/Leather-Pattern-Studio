@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { applyPrintDocument, printDocument } from "./printDocument";
+import { applyPrintDocument, parsePrintDocument, printDocument } from "./printDocument";
 import { emptyDocument, parseProject, type Shape } from "./project";
 import { resolvedPrintItems, type PrintLayout } from "./printLayout";
-import { shapeMatrix, worldPoints } from "./geometry";
+import { localCenter, shapeMatrix, worldPoints } from "./geometry";
+import { stitchEdges, type StitchGroup } from "./stitchGeometry";
+import { defaultStitchSettings } from "./stitch";
+import { makeTransfer } from "./stitchLayers";
 
 const shape: Shape = { id: "label", name: "Label", kind: "text", text: "Cut two", fontSize: 5, points: [{x: 10,y: 20},{x: 40,y: 26}], radius: 0, rotation: 25 };
 const layout: PrintLayout = { id: "print", name: "Print", width: 210, height: 297, margin: 10, units: "mm", pages: [{column: 0,row: 0}], instances: [] };
@@ -84,4 +87,26 @@ it("keeps stitching identifiers stable through repeated independent edits", () =
     expect(printDocument(document, result).stitchGroups?.[0].id).toBe("instance:stitch:0");
     expect(result.instances[0].snapshot?.stitchGroups).toHaveLength(1);
   }
+});
+it("keeps copies of pieces with transferred stitching linked when a drawn scene is validated", () => {
+  const shell: Shape = { id: "shell", name: "Shell", kind: "rectangle", points: [{x: 0,y: 0},{x: 60,y: 40}], radius: 0, rotation: 0 };
+  const pocket: Shape = { id: "pocket", name: "Pocket", kind: "rectangle", points: [{x: 0,y: 20},{x: 60,y: 40}], radius: 0, rotation: 0 };
+  const run: StitchGroup = { id: "run", shapeId: shell.id, edges: stitchEdges(shell).map(edge => edge.key), side: 1, closed: true, settings: { ...defaultStitchSettings } };
+  const base = { ...emptyDocument(), shapes: [shell, pocket], stitchGroups: [run] };
+  const document = parseProject(JSON.stringify({ ...base, stitchTransfers: [makeTransfer(base, run.id, pocket, localCenter(shell), 0, "placement")] }));
+  const linked = { ...layout, instances: [{id: "copy", sourceId: pocket.id, x: 100, y: 100, rotation: 0}] };
+  const scene = printDocument(document, linked);
+  expect(scene.stitchGroups?.[0].holes?.length).toBeGreaterThan(0);
+  const parsed = parsePrintDocument(scene);
+  expect(parsed.shapes.map(s => s.id)).toEqual(["copy"]);
+  expect(applyPrintDocument(linked, scene, parsed).instances).toEqual(linked.instances);
+});
+it("keeps copies linked when the worker's unset stitch options read back as missing fields", () => {
+  const piece: Shape = { id: "piece", name: "Piece", kind: "rectangle", points: [{x: 0,y: 0},{x: 60,y: 40}], radius: 0, rotation: 0 };
+  const run = { id: "run", shapeId: piece.id, edges: stitchEdges(piece).map(edge => edge.key), side: 1, closed: true,
+    settings: { ...defaultStitchSettings, reversed: null } } as unknown as StitchGroup;
+  const document = { ...emptyDocument(), shapes: [piece], stitchGroups: [run] };
+  const linked = { ...layout, instances: [{id: "copy", sourceId: piece.id, x: 100, y: 100, rotation: 0}] };
+  const scene = printDocument(document, linked);
+  expect(applyPrintDocument(linked, scene, parsePrintDocument(scene)).instances).toEqual(linked.instances);
 });

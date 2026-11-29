@@ -18,8 +18,7 @@ import { automaticPivot, type PivotMode } from "../model/pivot";
 import ToolRail from "./ToolRail.vue";
 import RailButton from "./RailButton.vue";
 import { Controller } from "../editor/controller";
-import { printDocument, applyPrintDocument } from "../model/printDocument";
-import { parseProject } from "../model/project";
+import { printDocument, applyPrintDocument, parsePrintDocument } from "../model/printDocument";
 import { decodeImageFile } from "../editor/imageImport";
 import ToolButton from "./ToolButton.vue";
 import ModeIcon from "./ModeIcon.vue";
@@ -209,12 +208,13 @@ const preview = shallowRef<PrintLayout>(),
 // Its completed documents are validated and committed by the parent Rust worker.
 const drawing: Controller = new Controller({
   request: async (_operation, revision, document) => ({
-    document: document ? parseProject(JSON.stringify(document)) : drawing.document,
+    document: document ? parsePrintDocument(document) : drawing.document,
     revision, canUndo: false, canRedo: false,
   }),
 });
 // Print copies are placements: variables fill text but never link their geometry.
 drawing.linksEnabled = false;
+drawing.frozenParsing = true;
 const drawingState = useEditor(drawing);
 const textViewport = ref<InstanceType<typeof Viewport>>();
 const imagePicker = ref<HTMLInputElement>();
@@ -245,7 +245,7 @@ drawing.commit = async next => {
   const original = layout.value;
   if (!original || busy.value || editor.busy) return false;
   try {
-    next = drawing.normalizeTree(parseProject(JSON.stringify(drawing.normalizeTree(next))));
+    next = drawing.normalizeTree(parsePrintDocument(drawing.normalizeTree(next)));
     const value = applyPrintDocument(original, drawing.document, next);
     await save(value);
     if (error.value || active.value !== original.id) return false;

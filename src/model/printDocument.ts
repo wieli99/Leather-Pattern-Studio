@@ -1,4 +1,4 @@
-import { emptyDocument, type Doc, type Shape } from "./project";
+import { emptyDocument, parseProject, type Doc, type Shape } from "./project";
 import { applyMatrix, localCenter, shapeMatrix } from "./geometry";
 import { printTree, printRows, printStitchGroups, resolvedPrintItems, type PrintLayout, type PrintNode } from "./printLayout";
 import type { ObjectNode } from "./objectTree";
@@ -23,10 +23,21 @@ export function printDocument(document: Doc, layout: PrintLayout): Doc {
   };
 }
 
-/** JSON with sorted keys: parsing a project may reorder fields without changing them. */
+/**
+ * Validate an edited print scene. Frozen: receivers' transferred holes are already flattened onto
+ * their copies and must not be migrated into separate stitching guide objects.
+ */
+export function parsePrintDocument(document: Doc): Doc {
+  return parseProject(JSON.stringify(document), { frozen: true });
+}
+
+/**
+ * JSON with sorted keys and without empty fields: parsing a project may reorder fields, and
+ * drops the nulls the document worker writes for unset options, without changing them.
+ */
 function canonical(value: unknown): string {
   return JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
-    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]))
+    ? Object.fromEntries(Object.keys(item).sort().filter(key => item[key] != null).map(key => [key, item[key]]))
     : item);
 }
 
