@@ -109,7 +109,7 @@ import {
 import { Core, type Snapshot } from "./core";
 import { calibrateImage, hasGeometryBinding, minCalibrationSpan, pointInImage } from "../model/imageCalibration";
 import { idleStitchOperation, idleStitchSession, type AlignSession, type ArraySession, type CalibrationSession, type OffsetSession, type StitchSession, type TransformSession, type TransformTool, type TrimSession } from "./toolSessions";
-import { ProjectFiles, recovery, type Recovery } from "./persistence";
+import { conflictCopyName, ProjectFiles, recovery, type Recovery, type SaveConflict, type SaveOptions } from "./persistence";
 // Frozen: comparing documents must not migrate stitching, e.g. the flattened holes of print scenes.
 const fingerprint = (doc: Doc) => {
   const tree = reconcileObjectTree(doc.objectTree ?? objectTreeFromShapes(doc.shapes), doc.shapes);
@@ -1095,6 +1095,9 @@ export class Controller {
       this.rulers,
       this.theme,
       this.restore?.time,
+      this.saveConflict?.reason,
+      this.saveConflict?.name,
+      this.diskChange,
       this.propertySession ? this.version : 0,
     ].join("|");
   cursorSnapshot = () =>
@@ -5750,6 +5753,14 @@ export class Controller {
       confirm("You have unsaved changes. Continue without saving?")
     );
   }
+  /** A desktop save that stopped before writing; the UI asks how to continue. */
+  saveConflict: { reason: SaveConflict; name: string } | undefined = undefined;
+  /** The open desktop file changed or vanished on disk since it was last read or written. */
+  diskChange: "changed" | "missing" | undefined = undefined;
+  private clearFileWarnings() {
+    this.saveConflict = undefined;
+    this.diskChange = undefined;
+  }
   async newProject() {
     if (this.fileBusy) return;
     this.fileBusy = true;
@@ -5758,6 +5769,7 @@ export class Controller {
       this.cancel();
       await this.transact("load", emptyDocument());
       this.files.handle = null;
+      this.clearFileWarnings();
       this.collapsedGroups.clear(); this.selectedGroups = []; this.panelRevision++;
       this.name = "Untitled.leather";
       this.savedBaseline = fingerprint(this.document);
@@ -5767,16 +5779,29 @@ export class Controller {
       this.fileBusy = false;
     }
   }
-  async open(requestId?: number) {
+  /** Opens an OS file-open request, or the Open dialog when `requestId` is omitted. */
+  open(requestId?: number) {
+    return this.openWith(() => this.files.open(requestId));
+  }
+  /** Opens a project listed in the desktop projects folder. */
+  openFromFolder(path: string) {
+    return this.openWith(() => this.files.openInFolder(path));
+  }
+  /** Replaces the editor's copy with the desktop file as it is now on disk. */
+  reloadFromDisk() {
+    return this.openWith(() => this.files.reload());
+  }
+  private async openWith(load: () => Promise<{ document: Doc; name: string; collapsedGroupIds?: string[] } | undefined>) {
     if (this.fileBusy) return;
     const previousHandle = this.files.handle;
     this.fileBusy = true;
     try {
       if (!(await this.confirmReplacement())) return;
-      const file = await this.files.open(requestId);
+      const file = await load();
       if (!file) return;
       this.cancel();
       await this.transact("load", file.document);
+      this.clearFileWarnings();
       this.collapsedGroups = new Set(file.collapsedGroupIds ?? []);
       this.selectedGroups = []; this.panelRevision++;
       this.name = file.name;
@@ -5800,12 +5825,44 @@ export class Controller {
     if (name === this.name) return;
     this.name = name;
     this.files.handle = null;
+    this.clearFileWarnings();
     this.savedBaseline = "";
     this.updateDirty();
     this.scheduleRecovery();
     this.notify();
   }
-  async save() {
+  /**
+   * Checks whether the open desktop file changed on disk, for example through a sync service.
+   * Results that arrive after another file operation started are discarded.
+   */
+  async checkDisk() {
+    if (this.fileBusy || !this.files.nativeFile) return;
+    const handle = this.files.handle;
+    let state;
+    try { state = await this.files.diskState(); }
+    catch { return; }
+    if (this.fileBusy || this.files.handle !== handle) return;
+    const change = state === "changed" || state === "missing" ? state : undefined;
+    if (change === this.diskChange) return;
+    this.diskChange = change;
+    this.notify();
+  }
+  /** "Save as…": always asks for a destination. */
+  saveAs() {
+    return this.save({ choose: true });
+  }
+  /** Continues a save that stopped at {@link saveConflict}. */
+  async resolveSaveConflict(choice: "overwrite" | "copy" | "elsewhere" | "reload" | "cancel") {
+    if (this.fileBusy || !this.saveConflict) return;
+    if (choice === "cancel") {
+      this.saveConflict = undefined;
+      this.notify();
+    } else if (choice === "overwrite") await this.save({ overwrite: true });
+    else if (choice === "elsewhere") await this.save({ choose: true });
+    else if (choice === "copy") await this.save({ copy: true });
+    else await this.reloadFromDisk();
+  }
+  async save(options: SaveOptions & { copy?: boolean } = {}) {
     if (this.fileBusy) return;
     this.fileBusy = true;
     try {
@@ -5813,8 +5870,18 @@ export class Controller {
       await this.finishProperty();
       await this.transactionQueue;
       const doc = this.document,
-        result = await this.files.save(doc, this.name, [...this.collapsedGroups]);
+        groups = [...this.collapsedGroups],
+        result = options.copy
+          ? await this.files.saveCopy(doc, conflictCopyName(this.name, new Date()), groups)
+          : await this.files.save(doc, this.name, groups, options);
       if (result.outcome === "cancelled") return;
+      if (result.outcome === "conflict") {
+        if (options.copy) throw Error(`${result.name} already exists. Try again.`);
+        this.saveConflict = { reason: result.reason, name: result.name };
+        this.notify();
+        return;
+      }
+      this.clearFileWarnings();
       this.name = result.name;
       this.savedBaseline = fingerprint(doc);
       this.updateDirty();
@@ -5842,6 +5909,7 @@ export class Controller {
       this.collapsedGroups = new Set(value.collapsedGroupIds ?? []);
       this.selectedGroups = []; this.panelRevision++;
       this.files.handle = null;
+      this.clearFileWarnings();
       this.name = value.name;
       this.savedBaseline = "";
       this.dirty = true;

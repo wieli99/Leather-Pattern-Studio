@@ -3,6 +3,8 @@ import { openHelp, openExternal } from "../platform";
 import { desktopOpenRequestPump } from "../desktopOpenRequests";
 import { desktopCloseHandler } from "../desktopClose";
 import { startDesktopUpdates, useDesktopUpdates } from "../desktopUpdates";
+import { useProjectsFolder } from "../projectsFolder";
+import SaveConflictDialog from "./SaveConflictDialog.vue";
 const desktopUpdates = useDesktopUpdates();
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -159,6 +161,13 @@ function reload() {
 onMounted(async () => {
   if (!isTauri()) return;
   startDesktopUpdates();
+  const projectsFolder = useProjectsFolder();
+  void projectsFolder.refresh();
+  // Sync services can change the open file at any time; check when the window regains focus
+  // and periodically while it has focus.
+  const checkFiles = () => { void editor.checkDisk(); void projectsFolder.refresh(); };
+  const diskTimer = setInterval(() => { if (document.hasFocus()) void editor.checkDisk(); }, 5000);
+  window.addEventListener("focus", checkFiles);
   const openPending = desktopOpenRequestPump({
     available: () => desktopBridgeReady.value && editor.ready && !editor.fileBusy,
     pending: () => invoke<number | null>("pending_files"),
@@ -168,7 +177,7 @@ onMounted(async () => {
   });
   const timer = setInterval(() => void openPending(), 500);
   let cleanupDesktop = () => {};
-  onUnmounted(() => { clearInterval(timer); cleanupDesktop(); });
+  onUnmounted(() => { clearInterval(timer); clearInterval(diskTimer); window.removeEventListener("focus", checkFiles); cleanupDesktop(); });
   const unerror = await listen<string>("desktop-error", event => { editor.message = event.payload; editor.notify(); });
   const unlisten = await listen("project-open", () => void openPending());
   const desktopWindow = getCurrentWindow();
@@ -354,6 +363,16 @@ onMounted(() => {
         </PanelSection>
       </aside>
     </section>
+    <div v-if="e.diskChange" class="notice disk-change" role="status">
+      <span v-if="e.diskChange === 'missing'">
+        {{ e.name }} is no longer on disk. It may have been moved or deleted, for example by a sync service. Saving asks
+        what to do.
+      </span>
+      <span v-else-if="e.dirty">{{ e.name }} changed on disk. Saving asks which version to keep.</span>
+      <span v-else>{{ e.name }} was updated on disk.</span>
+      <button v-if="e.diskChange === 'changed'" :disabled="e.fileBusy" @click="editor.reloadFromDisk()">Reload</button>
+    </div>
+    <SaveConflictDialog v-if="isTauri()" />
     <div v-if="e.restore" class="notice" role="status">
       <span>
         Recover a project from {{ new Date(e.restore.time).toLocaleString() }}?
