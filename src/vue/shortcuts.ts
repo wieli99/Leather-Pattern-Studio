@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { focusModelCanvas } from "./canvasFocus";
 import { editor } from "../editor/instance";
 import { tools, groupKeys, transformShortcuts } from "./tools";
@@ -83,6 +84,11 @@ export function handleShortcut(e: KeyboardEvent, openHelp: () => void) {
   if (mod && !e.shiftKey && e.key.toLowerCase() === "s") {
     e.preventDefault();
     void editor.save();
+    return;
+  }
+  if (mod && e.shiftKey && e.key.toLowerCase() === "s" && isTauri()) {
+    e.preventDefault();
+    void editor.saveAs();
     return;
   }
   if (

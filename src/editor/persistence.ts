@@ -30,16 +30,61 @@ export async function recovery(
     db.close();
   }
 }
+/** Why a desktop save stopped before writing: see `save_project` in the desktop application. */
+export type SaveConflict = "changed" | "missing" | "exists";
+export type SaveResult =
+  | { outcome: "saved" | "downloaded" | "cancelled"; name: string }
+  | { outcome: "conflict"; reason: SaveConflict; name: string };
+/** Whether the open desktop file changed on disk since it was last read or written. */
+export type DiskState = "unchanged" | "changed" | "missing";
+type OpenedFile = { document: Doc; name: string; collapsedGroupIds?: string[] };
+type NativeSaveReply = { outcome: "saved"; name: string; token: number } | { outcome: "conflict"; reason: SaveConflict; name: string };
+export interface SaveOptions {
+  /** Write even though the file changed, vanished, or (for a new project) already exists. */
+  overwrite?: boolean;
+  /** Ask for a destination even when the project already has one ("Save as…"). */
+  choose?: boolean;
+}
 export class ProjectFiles {
   handle: any = null;
-  async open(requestId?: number): Promise<{ document: Doc; name: string; collapsedGroupIds?: string[] } | undefined> {
+  private opened([text, name, token]: [string, string, number]): OpenedFile {
+    const document = parseProject(text);
+    this.handle = token;
+    return { document, name, collapsedGroupIds: projectCollapsedGroups(text) };
+  }
+  private saved(reply: NativeSaveReply | null, name: string): SaveResult {
+    if (!reply) return { outcome: "cancelled", name };
+    if (reply.outcome === "conflict") return reply;
+    this.handle = reply.token;
+    return { outcome: "saved", name: reply.name };
+  }
+  /** True when the project is bound to a desktop file, so disk checks and reloads apply. */
+  get nativeFile() {
+    return isTauri() && typeof this.handle === "number";
+  }
+  /** Opens a project listed in the desktop projects folder. */
+  async openInFolder(path: string): Promise<OpenedFile> {
+    return this.opened(await invoke<[string, string, number]>("open_folder_project", { path }));
+  }
+  /** Reads the bound desktop file again. */
+  async reload(): Promise<OpenedFile> {
+    if (!this.nativeFile) throw Error("The project is not linked to a file");
+    return this.opened(await invoke<[string, string, number]>("reload_project", { token: this.handle }));
+  }
+  async diskState(): Promise<DiskState | null> {
+    if (!this.nativeFile) return null;
+    return invoke<DiskState | null>("project_disk_state", { token: this.handle });
+  }
+  /** Saves a new file named `name` beside the bound desktop file, keeping both versions. */
+  async saveCopy(document: Doc, name: string, collapsedGroupIds: string[] = []): Promise<SaveResult> {
+    if (!this.nativeFile) throw Error("The project is not linked to a file");
+    const reply = await invoke<NativeSaveReply>("save_project_copy", { text: projectText(document, collapsedGroupIds), name, token: this.handle });
+    return this.saved(reply, name);
+  }
+  async open(requestId?: number): Promise<OpenedFile | undefined> {
     if (isTauri()) {
       const result = await invoke<[string, string, number] | null>("open_project", { requestId: requestId ?? null });
-      if (!result) return;
-      const [text, name, token] = result;
-      const document = parseProject(text);
-      this.handle = token;
-      return { document, name, collapsedGroupIds: projectCollapsedGroups(text) };
+      return result ? this.opened(result) : undefined;
     }
     if ("showOpenFilePicker" in window) {
       try {
@@ -92,13 +137,18 @@ export class ProjectFiles {
     document: Doc,
     name: string,
     collapsedGroupIds: string[] = [],
-  ): Promise<{ outcome: "saved" | "downloaded" | "cancelled"; name: string }> {
-    const text = JSON.stringify({ ...document, ui: { collapsedGroupIds } }, null, 2);
+    options: SaveOptions = {},
+  ): Promise<SaveResult> {
+    const text = projectText(document, collapsedGroupIds);
     if (isTauri()) {
-      const savedName = await invoke<[string, number] | null>("save_project", { text, name, token: typeof this.handle === "number" ? this.handle : null });
-      if (!savedName) return { outcome: "cancelled", name };
-      this.handle = savedName[1];
-      return { outcome: "saved", name: savedName[0] };
+      const reply = await invoke<NativeSaveReply | null>("save_project", {
+        text,
+        name,
+        token: typeof this.handle === "number" ? this.handle : null,
+        overwrite: options.overwrite ?? false,
+        choose: options.choose ?? false,
+      });
+      return this.saved(reply, name);
     }
     if ("showSaveFilePicker" in window) {
       try {
@@ -133,6 +183,18 @@ export class ProjectFiles {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     return { outcome: "downloaded", name };
   }
+}
+
+/** Names the copy kept beside a file that changed on disk, e.g. `Wallet (conflict 2026-12-05 14.03.07).leather`. */
+export function conflictCopyName(name: string, time: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${time.getFullYear()}-${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}.${two(time.getMinutes())}.${two(time.getSeconds())}`;
+  const base = name.replace(/\.leather(?:\.json)?$|\.json$/i, "") || "Untitled";
+  return `${base} (conflict ${stamp}).leather`;
+}
+
+function projectText(document: Doc, collapsedGroupIds: string[]) {
+  return JSON.stringify({ ...document, ui: { collapsedGroupIds } }, null, 2);
 }
 
 function projectCollapsedGroups(text: string): string[] {

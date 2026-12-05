@@ -1,0 +1,34 @@
+import { beforeEach, expect, test, vi } from "vitest";
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke, isTauri: () => true }));
+import { useProjectsFolder } from "./projectsFolder";
+const folder = { path: "/home/me/Vault/Leather", name: "Leather", available: true };
+beforeEach(() => invoke.mockReset());
+test("refresh shares one request and choose, cancel and clear update the shared state", async () => {
+  const state = useProjectsFolder();
+  invoke.mockResolvedValueOnce(folder);
+  await Promise.all([state.refresh(), state.refresh()]);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(useProjectsFolder().status.value).toEqual(folder);
+  invoke.mockResolvedValueOnce(null);
+  await state.choose();
+  expect(invoke).toHaveBeenLastCalledWith("choose_projects_folder");
+  expect(state.status.value).toEqual(folder);
+  invoke.mockResolvedValueOnce(undefined);
+  await state.clear();
+  expect(invoke).toHaveBeenLastCalledWith("clear_projects_folder");
+  expect(state.status.value).toBeNull();
+});
+test("failures are reported without losing the current folder and block nothing afterwards", async () => {
+  const state = useProjectsFolder();
+  state.status.value = folder;
+  invoke.mockRejectedValueOnce("LPS cannot write to this folder: Permission denied");
+  await state.choose();
+  expect(state.error.value).toContain("Permission denied");
+  expect(state.status.value).toEqual(folder);
+  expect(state.busy.value).toBe(false);
+  invoke.mockResolvedValueOnce({ ...folder, path: "/other", name: "other" });
+  await state.choose();
+  expect(state.error.value).toBe("");
+  expect(state.status.value?.path).toBe("/other");
+});
