@@ -30,13 +30,16 @@ function shotStyle(focus?: ImageFocus) {
 }
 const dialog = ref<HTMLDialogElement>();
 const titleId = useId();
-function open() { dialog.value?.showModal(); }
+// Screenshots load only while the dialog is open: a closed dialog never loads lazy images,
+// so they would stay undecoded and cost a download on every start.
+const isOpen = ref(false);
+function open() { isOpen.value = true; dialog.value?.showModal(); }
 defineExpose({ open });
 onMounted(() => { if (props.announce && shouldAnnounce(appVersion, exact)) open(); });
 </script>
 <template>
   <button v-if="!headless" class="app-version" :aria-label="`What's new in v${appVersion}`" title="What's new in this version" aria-haspopup="dialog" @click="open">v{{ appVersion }}</button>
-  <dialog ref="dialog" class="release-notes" :aria-labelledby="titleId">
+  <dialog ref="dialog" class="release-notes" :aria-labelledby="titleId" @close="isOpen = false">
     <h2 :id="titleId" tabindex="-1" autofocus>What's new <span>v{{ appVersion }}<template v-if="notes && exact && notes.date"> · <time :datetime="notes.date">{{ formatReleaseDate(notes.date) }}</time></template></span></h2>
     <p v-if="!notes" class="release-note">No release notes are bundled with this build.</p>
     <template v-else>
@@ -47,8 +50,8 @@ onMounted(() => { if (props.announce && shouldAnnounce(appVersion, exact)) open(
         <li v-for="(change, index) in notes.changes.slice(0, shown)" :key="index">
           <strong v-if="change.title">{{ change.title }}</strong>
           <span :class="{ described: change.title }"><InlineText :segments="change.body" /></span>
-          <span v-if="change.image && imageUrl(change.image)" class="release-shot" :class="{ focused: change.image.focus }">
-            <img :src="imageUrl(change.image)" :alt="change.image.alt" loading="lazy" :style="shotStyle(change.image.focus)" />
+          <span v-if="isOpen && change.image && imageUrl(change.image)" class="release-shot" :class="{ focused: change.image.focus }">
+            <img :src="imageUrl(change.image)" :alt="change.image.alt" :style="shotStyle(change.image.focus)" />
           </span>
         </li>
         <li v-if="more" class="release-more">And {{ more }} more {{ more === 1 ? "change" : "changes" }} in the full changelog.</li>
