@@ -59,10 +59,14 @@ test("phone layout fits the screen with the canvas uncovered", async ({ page }) 
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "New", exact: true })).toBeHidden();
   await page.getByRole("button", { name: "More actions" }).tap();
-  for (const name of ["New", "Open", "Report a bug", "Feedback", "User manual"])
-    await expect(page.getByRole("menuitem", { name })).toBeVisible();
+  for (const name of ["New", "Open", "Report a bug", "Feedback", "What's new", "User manual"])
+    await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "Report a bug" }).tap();
   await expect(page.getByRole("dialog", { name: "Report a bug" })).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).tap();
+  await page.getByRole("button", { name: "More actions" }).tap();
+  await page.getByRole("menuitem", { name: "What's new" }).tap();
+  await expect(page.getByRole("dialog", { name: "What's new" })).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).tap();
   // The sidebar opens as a sheet between the canvas and the rail without covering either.
   await openSidebar(page);

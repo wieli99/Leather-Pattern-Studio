@@ -104,10 +104,10 @@ header {
   border: 1px solid transparent;
   padding: 7px 10px;
 }
-.header-actions button {
+.header-actions > button {
   background: transparent;
 }
-.header-actions button:nth-child(3) {
+.header-actions > button:nth-child(3) {
   background: #e4ae79;
   color: #191c20;
 }
