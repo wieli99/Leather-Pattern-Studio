@@ -122,17 +122,15 @@ The build reads `package.json` to display the application version. Version selec
 
 Dependabot monitors dependencies and opens update PRs; review them before merging. In repository Settings → Advanced Security, enable Secret Protection and push protection, and configure CodeQL default setup for JavaScript/TypeScript and Rust. Review findings under Security → Code scanning. These are repository settings, separate from personal push protection, and are not enabled merely by adding the deployment workflow. Making CodeQL findings block merges requires separate merge-protection configuration.
 
-### Linux glib security backport
+### Linux glib security fix
 
-The GTK 0.18 dependency chain requires glib 0.18, while the upstream fix for RUSTSEC-2024-0429 first shipped in glib 0.20. The application patches all crates.io glib references to the compatible copy in `vendor/glib`. Its BACKPORT.md records the archive checksum, upstream fix, exact changes, and removal condition. Release-mode native tests exercise the affected iterator methods. Do not remove the patch merely by adding a second, newer glib dependency: GTK would still use the vulnerable version.
-
-Version-only scanners may still flag glib 0.18.5. Resolve that discrepancy with the checked-in patch and test evidence; do not suppress unrelated findings or claim that a version upgrade occurred. The backport must reach the released application before the release is described as fixed.
+The Linux desktop build uses Tauri's gtk-rs 0.19 stack with glib 0.22, which includes the upstream fix for RUSTSEC-2024-0429 (first released in glib 0.20). This replaced the former application-level backport of glib 0.18.5 in `vendor/glib`, retired with the Tauri 2.13 upgrade. Release-mode native tests in `src-tauri/tests/glib_variant_iter.rs` still exercise the affected iterator methods; keep them. Do not reintroduce a glib 0.18 dependency.
 
 ### Dependency compatibility
 
 Keep `@types/node` on Node 22 to match the build container and deployment tooling. TypeScript 7 is deferred because the current `vue-tsc` integration imports `typescript/lib/tsc`, which TypeScript 7 does not export. Dependabot ignores those upgrades until the toolchain is migrated; compatible updates remain enabled. Revisit these limits when updating the runtime or Vue type checker.
 
-The Tauri CLI refuses to build when the `@tauri-apps/api`/`@tauri-apps/cli` npm packages and the `tauri` crate in `src-tauri/Cargo.lock` differ in major or minor version, and Dependabot version updates do not cover `src-tauri`. Upgrade Tauri minor versions together in one PR: npm packages, Rust crates, and the Rust toolchain in `tools/dev/Desktop.Containerfile` when required. Dependabot ignores Tauri npm releases from 2.13 until that upgrade lands: tauri 2.13 requires Rust 1.92 (its dialog and fs plugins 1.94) and moves the Linux stack to gtk-rs 0.19 with glib 0.22, after which the glib backport above can be retired.
+The Tauri CLI refuses to build when the `@tauri-apps/api`/`@tauri-apps/cli` npm packages and the `tauri` crate in `src-tauri/Cargo.lock` differ in major or minor version, and Dependabot version updates do not cover `src-tauri`. A Dependabot PR that moves the Tauri npm packages to a new minor therefore fails desktop packaging. Upgrade Tauri minor versions together in one PR: npm packages, Rust crates (`cargo update -p tauri` plus its build and plugin crates), and the Rust toolchain in `tools/dev/Desktop.Containerfile` and `tools/dev/Containerfile` when the new crates require it. Tauri 2.13 requires Rust 1.92, and its dialog and fs plugins 1.94.
 
 Playwright is pinned to 1.64.1 while [the Firefox file chooser regression in 1.65.0](https://github.com/microsoft/playwright/issues/43994) remains unresolved. Dependabot skips 1.65.x; verify project Open and file import on Firefox before accepting a later version.
 
@@ -174,7 +172,7 @@ The Linux bundle disables WebKit DMA-BUF rendering because the native Wayland la
 
 Desktop CI builds optimized Wasm and the Vue frontend once in the Linux project container, then downloads the identical frontend and generated source into all six native build jobs. The CI-only Tauri configuration disables the redundant frontend hook; local desktop builds retain the normal hook. This avoids the unavailable wasm-opt binary on Windows ARM. Native Rust tests run against release builds on their explicit target architecture.
 
-Linux desktop jobs use `tools/dev/Desktop.Containerfile` (Node 22, Rust 1.90 and Debian Trixie desktop libraries); browser jobs use the existing Debian reference browser container. This keeps dependencies aligned with local validation and avoids failing Ubuntu runner package mirrors. Linux packaging uses a privileged disposable CI container solely to permit Flatpak’s nested mount/user namespaces; it receives no deployment credentials.
+Linux desktop jobs use `tools/dev/Desktop.Containerfile` (Node 22, Rust 1.94 and Debian Trixie desktop libraries); browser jobs use the existing Debian reference browser container. This keeps dependencies aligned with local validation and avoids failing Ubuntu runner package mirrors. Linux packaging uses a privileged disposable CI container solely to permit Flatpak’s nested mount/user namespaces; it receives no deployment credentials.
 
 The desktop container uses Flatpak Builder 1.4 or newer with host AppStream composition, matching the GNOME 50 SDK. macOS builds sign the `.app` ad hoc through Tauri, then create and verify a read-only DMG directly with `hdiutil`; the image contains the app and Applications shortcut without Finder layout automation or mounted-image eject races. Window creation uses async commands to avoid the documented WebView2 synchronous-command deadlock. Native Quit and window close share the unsaved-change decision; the editor is inert until that bridge is registered.
 
