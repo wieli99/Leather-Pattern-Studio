@@ -132,6 +132,8 @@ Version-only scanners may still flag glib 0.18.5. Resolve that discrepancy with 
 
 Keep `@types/node` on Node 22 to match the build container and deployment tooling. TypeScript 7 is deferred because the current `vue-tsc` integration imports `typescript/lib/tsc`, which TypeScript 7 does not export. Dependabot ignores those upgrades until the toolchain is migrated; compatible updates remain enabled. Revisit these limits when updating the runtime or Vue type checker.
 
+The Tauri CLI refuses to build when the `@tauri-apps/api`/`@tauri-apps/cli` npm packages and the `tauri` crate in `src-tauri/Cargo.lock` differ in major or minor version, and Dependabot version updates do not cover `src-tauri`. Upgrade Tauri minor versions together in one PR: npm packages, Rust crates, and the Rust toolchain in `tools/dev/Desktop.Containerfile` when required. Dependabot ignores Tauri npm releases from 2.13 until that upgrade lands: tauri 2.13 requires Rust 1.92 (its dialog and fs plugins 1.94) and moves the Linux stack to gtk-rs 0.19 with glib 0.22, after which the glib backport above can be retired.
+
 Playwright is pinned to 1.64.1 while [the Firefox file chooser regression in 1.65.0](https://github.com/microsoft/playwright/issues/43994) remains unresolved. Dependabot skips 1.65.x; verify project Open and file import on Firefox before accepting a later version.
 
 CI uploads and downloads the production artifact and compares its contents before merging dependency updates, exercising both artifact actions without deploying a PR. The immediate compatibility download uses the upload’s artifact ID and the REST API after a bounded visibility check, avoiding transient name-lookup failures immediately after upload finalization. Missing artifacts still fail validation.

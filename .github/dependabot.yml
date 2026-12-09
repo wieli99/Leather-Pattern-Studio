@@ -15,6 +15,12 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: typescript
         versions: ['>=7.0.0']
+      # Tauri's CLI requires npm packages and Rust crates on the same minor;
+      # tauri 2.13 needs Rust 1.94 and moves Linux to the gtk-rs 0.19 stack.
+      - dependency-name: '@tauri-apps/api'
+        versions: ['>=2.13.0']
+      - dependency-name: '@tauri-apps/cli'
+        versions: ['>=2.13.0']
     groups:
       npm-dependencies:
         patterns: ['*']
