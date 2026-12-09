@@ -17,6 +17,7 @@ import {
   type PrintFormat,
 } from "../editor/printExport";
 import { allDxfLayers, dxfLayers, type DxfLayer } from "../editor/printDxf";
+import { editor } from "../editor/instance";
 import type { Doc } from "../model/project";
 import type { PrintLayout } from "../model/printLayout";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -181,7 +182,7 @@ onUnmounted(() => {
             </select></label
           ><button
             :disabled="busy || !artifact"
-            @click="artifact && downloadArtifact(artifact)"
+            @click="artifact && downloadArtifact(artifact, (blob, name) => editor.saveExport(blob, name))"
           >
             Export</button
           ><DialogClose>Close</DialogClose>

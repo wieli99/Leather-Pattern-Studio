@@ -67,6 +67,12 @@ Use a result’s **…** menu or right-click it to open its documentation or add
 
 ![Tool search and favorites menu](/manual/images/tool-search.png)
 
+## What's new
+
+Click the version number in the status bar to see what changed in this version: its release date, any change to the saved-project file format, and the most important changes. **Full changelog on GitHub** opens the complete release history; it requires an internet connection. On phones and narrow windows, choose **What's new** from the header's **More actions** menu.
+
+After an update, **What's new** opens once by itself the first time you start the new version. It does not open on your first visit, or in a browser that blocks site storage.
+
 ## Feedback and bug reports
 
 In the status bar of either workspace, the chat icon to the right of the version number opens **Feedback** for ideas and discussion, and the bug icon opens **Report a bug** for problems; see [reporting a bug](#troubleshooting/report-a-bug). On phones and narrow windows, both are in the header's **More actions** menu instead. Both require an internet connection.

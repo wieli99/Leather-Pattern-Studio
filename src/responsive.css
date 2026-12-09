@@ -310,6 +310,11 @@
     width: 48px;
     height: 46px;
   }
+  /* Tool groups take their button's width; the desktop rail sizes them for its column. */
+  .workspace > nav > .tool-group,
+  main .print-workspace > nav > .tool-group {
+    width: 48px;
+  }
   .workspace > nav .rail-divider,
   main .print-workspace > nav .rail-divider {
     flex: 0 0 1px;

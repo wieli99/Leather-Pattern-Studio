@@ -21,6 +21,15 @@ Save project files regularly. Browser storage access and persistence depend on b
 ## Offline loading fails
 First load a production build online and allow caching to finish. Keep saved files independent of the browser cache.
 
+## The projects folder is unavailable
+The desktop application cannot reach the folder chosen in **Settings → Projects folder**, for example because its drive is disconnected or the folder was moved, renamed or deleted. Reconnect the drive, or click the pencil button and choose the folder again. Open and Save keep working with file dialogs meanwhile. See [Use a projects folder on the desktop](#files/use-a-projects-folder-on-the-desktop).
+
+## A project is missing on another device
+Sync services copy files only while they run, and some skip unknown file types or large files. Check that the service has finished on both devices. For Obsidian Sync, turn on **Sync all other types** on every device and check your plan's file size limit. See [Sync services](#files/sync-services).
+
+## Conflict copies appear beside a project
+Files named `Name (conflict …).leather` are saved by **Keep both (save a copy)** when a file changed on disk before saving. Open both versions, keep the one you want, and delete or rename the other. Waiting until the sync service has finished before editing on another device avoids conflicts. See [Files changed on another device](#files/files-changed-on-another-device).
+
 ## Printing at the wrong size
 Export a PDF from a print layout, print at Actual size / 100%, and disable Fit to page. Measure a printed size guide before cutting. Preview zoom does not change exported dimensions.
 

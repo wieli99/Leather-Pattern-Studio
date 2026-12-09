@@ -7,6 +7,7 @@ Click the canvas before using single-letter shortcuts. While typing in a field, 
 | Shortcut | Action |
 | --- | --- |
 | Ctrl/⌘+S | Save editable project |
+| Ctrl/⌘+Shift+S | Save to… a new destination (desktop) |
 | Ctrl/⌘+Z / Ctrl/⌘+Shift+Z | Undo / redo |
 | Ctrl+Y | Additional redo binding |
 | Ctrl/⌘+A | Select all available objects |

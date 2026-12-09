@@ -73,7 +73,41 @@ Maintainers prepare one version bump per release; ordinary contribution PRs do n
    Captures use Chromium at 1280×800 (phone illustrations at 390×844) and scale 1 in the Debian reference environment. CI uses `tools/dev/Browser.Containerfile`, which installs the same browser dependencies as the development container without the Rust toolchain. Each test starts with clean browser storage; locale, timezone, color scheme and reduced motion are fixed. `tests/manual-capture.ts` captures stable frames with animations and carets hidden. Existing browser scenarios supply the illustrated interaction and assert its state. Every referenced illustration must be captured in each run. Ordinary browser tests never update source illustrations. Add a named capture call and the `@manual` test tag when adding a manual image; remove its asset and capture when retiring it. Keep Playwright and the container environment aligned when updating dependencies.
 
 4. Update the release documentation in the same preparation PR:
-   - Add a section for the new version at the top of `CHANGELOG.md`. Summarize user-visible changes since the last published release, breaking changes, and whether the saved-project format changed. Check the merged PRs since the previous version tag so no released change is missing.
+   - Add a section for the new version at the top of `CHANGELOG.md`. This section is the release's **full changelog**: the editor's **What's new** dialog previews only its first five changes and links here for the rest, so it must be complete and detailed enough to stand on its own. Go through every PR merged since the previous version tag and include:
+     - every user-visible change: new features, changed behavior, and fixes, each as its own bullet that says what changed and how to use it (tool names, shortcuts, where to find it), not just the PR title;
+     - breaking changes and anything users must do, such as re-saving projects or reinstalling;
+     - whether the saved-project format changed, in the `### Saved-project format` subsection;
+     - security fixes, platform or packaging changes, and known limitations.
+
+     Order the change list by importance, because the first five items are the in-app preview. Internal-only changes (CI, tests, refactoring) are left out unless they affect users. A preview with more substance than the full changelog means the section is incomplete.
+
+     The editor shows the section for its own version when users click the version in the status bar: the release date, the saved-project format note and the first five changes, the first three with screenshots, then a link to the full changelog on GitHub. Keep the structure it reads:
+
+     ```markdown
+     ## 1.2.0 — 2026-12-08
+
+     One-paragraph summary (shown only when the release has no change list).
+
+     ### New since 1.1.0
+
+     - **Most important change:** listed first; the editor shows the first five items of the first list.
+       ![What the screenshot shows](public/manual/images/variables.png "focus 45% 95%")
+     - **Second change:** …
+       ![…](public/manual/images/align-distribute.png)
+     - **Third change:** …
+       ![…](public/manual/images/segment-selection.png "focus 45% 45% zoom 2.5")
+     - Further changes.
+
+     ### Saved-project format
+
+     Projects now use **format 26** to … (the editor shows this first sentence).
+     ```
+
+     **Screenshots are required:** for every release from 1.0.0 that is not a patch release (`x.y.0`, including its pre-releases), each of the first three changes needs an image on the line after its bullet. Use an existing manual illustration from `public/manual/images/`, so the image is captured by the manual screenshot tests, bundled for offline use and displayed on GitHub. If a feature has no fitting illustration, add it to the manual first (see step 3). Write alt text describing what the screenshot shows. Without a title, the editor shows the whole screenshot. The optional title `"focus X% Y%"` shows a 16:10 crop around that point instead, magnified to keep small panels readable; `zoom` sets the magnification from 1 (crop only) to 4, default 2. Check the result in the editor's **What's new** dialog. `src/releaseNotes.test.ts` fails the build when the version in `package.json` (from 1.0.0) has no section or no change list, a top change lacks an image, or an image is missing, outside the manual, untitled for screen readers or has a malformed focus. Patch releases may add images but need not.
+
+     The changelog on GitHub links to the current files, so screenshots in older sections show today's manual illustration, and break if that illustration is later renamed or retired. Only the version being built is checked.
+
+     Date the heading with the planned release day and correct it if the release moves. Without a section for its version, a build shows the newest section and says that its own changes are not listed yet. Returning users see the notes once, automatically, on the first start of a version that has its own section; a missing or misnumbered section silently skips that announcement.
    - Add a dated section for the release candidate to [validation.md](validation.md). Name the version and the `dev` commit the checks ran on, and record `tools/dev/run.sh check` results per engine, the manual screenshot check, and CI on the preparation PR. Record physical operating-system, device, and printer checks separately from browser-engine results, and list unperformed manual checks and known limitations instead of omitting them.
    - Reconcile the README and manual with the candidate's behavior.
 5. Review and commit `package.json` and `package-lock.json` as a separate version-bump commit; commit the documentation separately. Merge the preparation PR into `dev` after checks pass.

@@ -40,6 +40,7 @@ vi.mock("./core", () => ({
 vi.mock("./persistence", () => ({
   ProjectFiles: class {},
   recovery: vi.fn(async () => undefined),
+  conflictCopyName: (name: string) => `copy of ${name}`,
 }));
 import { Controller } from "./controller";
 import type { TransformTool } from "./toolSessions";
@@ -4374,5 +4375,163 @@ describe("Calibrate image", () => {
     expect(e.document.shapes[0]).toEqual(image);
     await e.transact("undo");
     expect(e.calibrationActive).toBe(false);
+  });
+});
+describe("desktop file conflicts", () => {
+  test("a save conflict keeps the edits unsaved and resolution choices continue the save", async () => {
+    const e = editor();
+    await e.commit({ version: 5, shapes: [shape] });
+    e.name = "wallet.leather";
+    const save = vi.fn(async (..._args: unknown[]) => ({ outcome: "conflict", reason: "changed", name: "wallet.leather" }));
+    const saveCopy = vi.fn(async () => ({ outcome: "saved", name: "copy of wallet.leather" }));
+    Object.assign(e.files, { save, saveCopy });
+    await e.save();
+    expect(e.saveConflict).toEqual({ reason: "changed", name: "wallet.leather" });
+    expect(e.dirty).toBe(true);
+    save.mockResolvedValueOnce({ outcome: "saved", name: "wallet.leather" } as never);
+    await e.resolveSaveConflict("overwrite");
+    expect(save).toHaveBeenLastCalledWith(e.document, "wallet.leather", [], { overwrite: true });
+    expect(e.saveConflict).toBeUndefined();
+    expect(e.dirty).toBe(false);
+
+    await e.edit("a", { name: "Changed" });
+    await e.save();
+    expect(e.saveConflict?.reason).toBe("changed");
+    await e.resolveSaveConflict("copy");
+    expect(saveCopy).toHaveBeenCalledWith(e.document, "copy of wallet.leather", []);
+    expect(e.name).toBe("copy of wallet.leather");
+    expect(e.saveConflict).toBeUndefined();
+
+    await e.edit("a", { name: "Again" });
+    await e.save();
+    save.mockResolvedValueOnce({ outcome: "cancelled", name: e.name } as never);
+    await e.resolveSaveConflict("elsewhere");
+    expect(save).toHaveBeenLastCalledWith(e.document, e.name, [], { choose: true });
+    expect(e.saveConflict?.reason).toBe("changed");
+    await e.resolveSaveConflict("cancel");
+    expect(e.saveConflict).toBeUndefined();
+    expect(e.dirty).toBe(true);
+  });
+  test("reloading from disk replaces the document and clears warnings", async () => {
+    const e = editor();
+    await e.commit({ version: 5, shapes: [shape] });
+    e.saveConflict = { reason: "changed", name: e.name };
+    e.diskChange = "changed";
+    e.savedBaseline = "";
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    Object.assign(e.files, { reload: vi.fn(async () => ({ document: emptyDocument(), name: "disk.leather" })) });
+    await e.resolveSaveConflict("reload");
+    vi.unstubAllGlobals();
+    expect(e.document.shapes).toHaveLength(0);
+    expect(e.name).toBe("disk.leather");
+    expect(e.dirty).toBe(false);
+    expect(e.saveConflict).toBeUndefined();
+    expect(e.diskChange).toBeUndefined();
+  });
+  test("disk checks report changes and drop results that arrive after another file operation", async () => {
+    const e = editor();
+    const diskState = vi.fn(async () => "changed");
+    Object.assign(e.files, { nativeFile: true, handle: 1, diskState });
+    await e.checkDisk();
+    expect(e.diskChange).toBe("changed");
+    diskState.mockResolvedValueOnce("unchanged");
+    await e.checkDisk();
+    expect(e.diskChange).toBeUndefined();
+    let finish!: (state: string) => void;
+    diskState.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const checking = e.checkDisk();
+    e.files.handle = 2;
+    finish("missing");
+    await checking;
+    expect(e.diskChange).toBeUndefined();
+    Object.assign(e.files, { nativeFile: false });
+    await e.checkDisk();
+    expect(diskState).toHaveBeenCalledTimes(3);
+  });
+  test("a slow disk check is not repeated while it runs", async () => {
+    const e = editor();
+    let finish!: (state: string) => void;
+    const diskState = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.assign(e.files, { nativeFile: true, handle: 1, diskState });
+    const first = e.checkDisk();
+    await e.checkDisk();
+    expect(diskState).toHaveBeenCalledTimes(1);
+    finish("changed");
+    await first;
+    expect(e.diskChange).toBe("changed");
+    diskState.mockRejectedValueOnce(Error("offline"));
+    await e.checkDisk();
+    diskState.mockResolvedValueOnce("unchanged");
+    await e.checkDisk();
+    expect(diskState).toHaveBeenCalledTimes(3);
+    expect(e.diskChange).toBeUndefined();
+  });
+  test("renaming, new projects and opening clear file warnings", async () => {
+    const e = editor();
+    e.diskChange = "missing";
+    e.rename("other");
+    expect(e.diskChange).toBeUndefined();
+    e.saveConflict = { reason: "missing", name: "other.leather" };
+    Object.assign(e.files, { openInFolder: vi.fn(async () => ({ document: emptyDocument(), name: "Card.leather" })) });
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    await e.openFromFolder("Wallets/Card.leather");
+    vi.unstubAllGlobals();
+    expect(e.files.openInFolder).toHaveBeenCalledWith("Wallets/Card.leather");
+    expect(e.name).toBe("Card.leather");
+    expect(e.saveConflict).toBeUndefined();
+  });
+  test("renaming keeps the last file's location for the save dialog; new projects and recoveries forget it", async () => {
+    const e = editor();
+    Object.assign(e.files, { handle: 3, location: 3 });
+    e.rename("Belt v2");
+    expect(e.files.handle).toBeNull();
+    expect(e.files.location).toBe(3);
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    await e.newProject();
+    vi.unstubAllGlobals();
+    expect(e.files.location).toBeNull();
+  });
+  test("a failed open restores the previous file binding and location", async () => {
+    const e = editor();
+    Object.assign(e.files, { handle: 3, location: 3 });
+    Object.assign(e.files, {
+      openInFolder: vi.fn(async function (this: { handle: number; location: number }) {
+        this.handle = 9; this.location = 9;
+        throw Error("broken");
+      }),
+    });
+    await e.openFromFolder("Broken.leather");
+    expect(e.files.handle).toBe(3);
+    expect(e.files.location).toBe(3);
+  });
+  test("the export folder belongs to the open project: reloads keep it, other projects start fresh", async () => {
+    const e = editor();
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    const file = async () => ({ document: emptyDocument(), name: "Belt.leather" });
+    Object.assign(e.files, { exportLocation: 2, reload: vi.fn(file), openInFolder: vi.fn(file) });
+    await e.reloadFromDisk();
+    expect(e.files.exportLocation).toBe(2);
+    await e.openFromFolder("Belt.leather");
+    expect(e.files.exportLocation).toBeNull();
+    e.files.exportLocation = 3;
+    await e.newProject();
+    vi.unstubAllGlobals();
+    expect(e.files.exportLocation).toBeNull();
+  });
+  test("cancelling a conflict while a file operation runs closes it, so the next conflicting save asks again", async () => {
+    const e = editor();
+    await e.commit({ version: 5, shapes: [shape] });
+    const save = vi.fn(async () => ({ outcome: "conflict", reason: "changed", name: "wallet.leather" }));
+    Object.assign(e.files, { save });
+    await e.save();
+    expect(e.saveConflict?.reason).toBe("changed");
+    e.fileBusy = true;
+    await e.resolveSaveConflict("overwrite");
+    expect(save).toHaveBeenCalledTimes(1);
+    await e.resolveSaveConflict("cancel");
+    expect(e.saveConflict).toBeUndefined();
+    e.fileBusy = false;
+    await e.save();
+    expect(e.saveConflict?.reason).toBe("changed");
   });
 });

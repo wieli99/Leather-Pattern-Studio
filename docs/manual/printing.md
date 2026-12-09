@@ -121,7 +121,7 @@ The wheel pans vertically; horizontal trackpad scrolling pans horizontally. Ctrl
 1. Activate the print tab and press **Export** in the header.
 2. Choose **PDF**, **SVG**, **PNG (300 DPI)**, or **DXF (cutting layers)**.
 3. Inspect the generated, non-editable preview. Use Previous/Next page and Preview zoom.
-4. Press **Export** to download the generated artifact.
+4. Press **Export** to download the generated artifact. The desktop application asks where to save it instead, starting where the project was last exported; see [Desktop application](#files/desktop-application).
 
 PDF contains all sheets as vector pages, with images embedded. SVG and PNG produce one file for one sheet; multiple sheets are packaged as numbered files in a ZIP. Pages run left-to-right, then top-to-bottom, including deliberately added blank pages. SVG includes physical millimetre dimensions and an embedded print font; PNG includes 300-DPI resolution metadata.
 

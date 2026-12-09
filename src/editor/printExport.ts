@@ -200,6 +200,9 @@ export async function generatePrint(
     pages,
   };
 }
-export function downloadArtifact(artifact: PrintArtifact) {
-  void saveArtifact(artifact.blob, artifact.filename).catch(error => alert(String(error)));
+export function downloadArtifact(
+  artifact: PrintArtifact,
+  save: (blob: Blob, filename: string) => Promise<void> = saveArtifact,
+) {
+  void save(artifact.blob, artifact.filename).catch(error => alert(String(error)));
 }

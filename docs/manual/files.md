@@ -72,10 +72,49 @@ Saved projects use format 25 to preserve [project variables](#measurements/reuse
 
 ## Desktop application
 
-The desktop editor uses the same controls as the website. New projects use `.leather`, containing JSON; existing `.leather.json` and `.json` projects remain readable. Open and Save use operating-system dialogs. Renaming disconnects the previous file; the next Save requests a destination. Export uses a save dialog for the generated PDF, SVG, PNG, DXF or ZIP. The manual is bundled and opens in a separate application window without a network connection.
+The desktop editor uses the same controls as the website. New projects use `.leather`, containing JSON; existing `.leather.json` and `.json` projects remain readable. Open and Save use operating-system dialogs. The first Save of a new project asks for a name and destination. Renaming disconnects the previous file without changing it; the next Save asks again, starting in that file's folder. **Save to…** (Ctrl/⌘+Shift+S) always asks for a destination, and later saves go to the new file. Export uses a save dialog for the generated PDF, SVG, PNG, DXF or ZIP. It starts where the open project was last exported in this session, otherwise in the folder of the project's file, otherwise in the [projects folder](#files/use-a-projects-folder-on-the-desktop). The manual is bundled and opens in a separate application window without a network connection.
 
 The desktop application checks GitHub automatically once each time it starts. A newer compatible release produces a notification; offline or failed background checks do not interrupt editing. Open **Settings → Check for updates** to check again manually. When an update is available, **Open GitHub release** opens your browser. Save your project, close the application and install the package for your system and CPU. Linux Flatpak bundles must be installed again to update; they do not provide an automatic update repository. Browser recovery and desktop recovery are separate.
 
 Closing the desktop editor or choosing the operating system’s Quit action (including ⌘+Q on macOS) with unsaved changes asks whether to discard them. **OK** discards the changes and closes the editor; **Cancel** keeps the editor open. Save first to keep your changes. Closing is blocked while a file operation is running.
 
-![Desktop update controls in Settings, shown with the High Contrast theme](/manual/images/desktop-updates.png)
+## Use a projects folder on the desktop
+
+A projects folder is a folder you choose as the home for your projects, for example one kept in sync between your devices by Syncthing, Dropbox, OneDrive, iCloud Drive or Obsidian Sync. The application only reads and writes ordinary files there; the sync service copies them between devices.
+
+Open **Settings** and click the pencil button under **Projects folder** to choose a folder. Settings shows only the folder's name; hover over it to see the full path. Click the pencil again to choose another folder, or **×** to stop using it. Clearing the folder does not change any files in it.
+
+![Projects folder and update controls in Settings, shown with the High Contrast theme](/manual/images/desktop-updates.png)
+
+With a projects folder set:
+
+- **Open** lists the projects in the folder and up to four levels of subfolders, newest first. Type in **Filter projects** to narrow the list by name or subfolder, then click a project or press Enter to open the first match. Hidden folders such as `.obsidian` and `.trash` are skipped. **Other location…** opens the usual dialog for files elsewhere.
+- Save, Save to… and Open dialogs start in the projects folder, unless the project already has a file in another folder.
+- Export starts in the projects folder until the project has been saved or exported.
+
+![Project browser listing the projects folder](/manual/images/project-browser.png)
+
+Very large folders are listed only in part. Choose a smaller folder, such as a subfolder of your vault, to see every project. If the folder is on a disconnected drive or was moved or deleted, Settings reports **Folder unavailable**; reconnect the drive or choose the folder again.
+
+## Sync services
+
+Sync services run separately from this application, so a change appears on another device only after the service has transferred it. Wait until it has finished before opening the project on the other device.
+
+With Obsidian Sync, turn on **Sync all other types** under **Settings → Sync** on every device, since `.leather` files are not synced otherwise. Obsidian Sync transfers files only while Obsidian is running. The Standard plan syncs files up to 5 MB, while projects with embedded images can reach 10 MB; larger projects need the Plus plan or another sync service.
+
+## Files changed on another device
+
+Before the desktop application saves over a file, it checks whether the file changed or disappeared since you opened or last saved it, for example because a sync service brought in a version from another device. This check applies to every desktop file, not only those in a projects folder. Rewrites with identical contents do not count as changes.
+
+If the file changed, Save asks which version to keep:
+
+- **Keep both (save a copy)** saves your version beside the original as `Name (conflict YYYY-MM-DD HH.MM.SS).leather` and continues with the copy. If that name is taken, a number is added.
+- **Overwrite with my version** replaces the file on disk.
+- **Reload from disk** discards your unsaved changes and opens the file as it is now. New and Open ask first when you have unsaved changes.
+- **Cancel** keeps your changes unsaved.
+
+![Save prompt for a file changed on disk](/manual/images/save-conflict.png)
+
+If the file was moved or deleted, choose **Save it again here** to recreate it, **Save to…** to choose another destination, or **Cancel**.
+
+While the window has focus, the application also checks the open file every few seconds and when you return to the window. A notice reports when the file was updated on disk, with **Reload** to open the new version, or when it is no longer on disk.

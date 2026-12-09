@@ -104,10 +104,10 @@ header {
   border: 1px solid transparent;
   padding: 7px 10px;
 }
-.header-actions button {
+.header-actions > button {
   background: transparent;
 }
-.header-actions button:nth-child(3) {
+.header-actions > button:nth-child(3) {
   background: #e4ae79;
   color: #191c20;
 }
@@ -116,9 +116,14 @@ header {
   flex: 1;
   min-height: 0;
 }
+/* The rail sizes to its buttons, so a classic (non-overlay) scrollbar widens
+   the rail instead of squeezing the buttons. The gutter is reserved up front
+   to avoid a layout jump when the rail starts or stops overflowing. */
 nav {
+  overflow-x: hidden;
   overflow-y: auto;
-  width: 62px;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
   flex-shrink: 0;
   background: #20252c;
   border-right: 1px solid #343b44;
@@ -126,6 +131,12 @@ nav {
   flex-direction: column;
   gap: 6px;
   padding: 14px 8px;
+}
+/* Rail items in both workspaces keep their size; a short window scrolls the rail. */
+nav > button,
+nav > .tool-group {
+  width: 45px;
+  flex-shrink: 0;
 }
 nav button {
   height: 46px;
@@ -149,8 +160,6 @@ nav small {
   font-size: 9px;
   color: #8996a4;
 }
-/* Like Model's wrapped tool buttons, Print rail buttons keep their size; a short window scrolls the rail. */
-.print-rail > button { flex-shrink: 0; }
 .rail-divider {
   flex: 0 0 1px;
   min-height: 1px;
