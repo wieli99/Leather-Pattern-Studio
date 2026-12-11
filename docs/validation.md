@@ -102,7 +102,7 @@ Candidate: version 0.5.0 on `release/0.5.0`, based on `dev` commit 91fa096. The 
 
 The manual screenshots were refreshed and `manual:screenshots:check` passed all 75 scenarios. Every refreshed image changes only in the status bar version, which now reads v0.5.0, apart from sub-pixel rendering noise (at most 66 pixels per image). Unit tests cover desktop update ordering from 0.4.0 betas to later releases; 0.5.0 has no prerelease suffix, so desktop installations on every channel are offered it.
 
-CI on the preparation PR: pending.
+CI on the preparation PR ([#142](https://github.com/wieli99/Leather-Pattern-Studio/pull/142)) passed: build and unit tests, browser tests on Chromium, Firefox and WebKit, manual illustrations, CodeQL, and desktop packages for Linux, Windows and macOS on x64 and ARM64.
 
 ### Physical and production checks
 
