@@ -47,7 +47,7 @@ Use [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`) as the appl
 - Minor: new functionality, for example `0.1.1` → `0.2.0`.
 - Major: breaking compatibility after the stable `1.0.0` release, for example `1.2.3` → `2.0.0`.
 
-During initial `0.x` development, minor releases may contain breaking changes; describe them in release notes. Preserve existing project migrations as required by the architecture. The application release version and saved-document format version are separate.
+During initial `0.x` development, minor releases may contain breaking changes; describe them in release notes. The `0.x` range itself marks the application as beta, so releases carry no `-beta.N` suffix (the 0.4.0 betas were the last); `1.0.0` ends the beta. A suffix-less tag creates a regular GitHub Release, which desktop installations on any version are offered. Preserve existing project migrations as required by the architecture. The application release version and saved-document format version are separate.
 
 Maintainers prepare one version bump per release; ordinary contribution PRs do not need a version bump:
 
