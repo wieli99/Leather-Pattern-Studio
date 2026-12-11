@@ -104,10 +104,10 @@ header {
   border: 1px solid transparent;
   padding: 7px 10px;
 }
-.header-actions button {
+.header-actions > button {
   background: transparent;
 }
-.header-actions button:nth-child(3) {
+.header-actions > button:nth-child(3) {
   background: #e4ae79;
   color: #191c20;
 }
@@ -116,9 +116,14 @@ header {
   flex: 1;
   min-height: 0;
 }
+/* The rail sizes to its buttons, so a classic (non-overlay) scrollbar widens
+   the rail instead of squeezing the buttons. The gutter is reserved up front
+   to avoid a layout jump when the rail starts or stops overflowing. */
 nav {
+  overflow-x: hidden;
   overflow-y: auto;
-  width: 62px;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
   flex-shrink: 0;
   background: #20252c;
   border-right: 1px solid #343b44;
@@ -126,6 +131,12 @@ nav {
   flex-direction: column;
   gap: 6px;
   padding: 14px 8px;
+}
+/* Rail items in both workspaces keep their size; a short window scrolls the rail. */
+nav > button,
+nav > .tool-group {
+  width: 45px;
+  flex-shrink: 0;
 }
 nav button {
   height: 46px;
@@ -188,15 +199,6 @@ aside {
   border-left: 1px solid #343b44;
   overflow: auto;
   padding: 18px 16px;
-}
-.panel-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.panel-heading > span {
-  color: #82909d;
-  font-size: 11px;
 }
 h2 {
   font-size: 11px;
@@ -298,35 +300,6 @@ summary {
   cursor: pointer;
   margin-bottom: 12px;
 }
-.drawing-input {
-  position: absolute;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: end;
-  gap: 10px;
-  background: #252d35;
-  border: 1px solid #48555f;
-  border-radius: 8px;
-  padding: 14px;
-  box-shadow: 0 8px 30px #0005;
-}
-.drawing-input strong {
-  font-size: 11px;
-  position: absolute;
-  top: -24px;
-  left: 0;
-  text-transform: capitalize;
-  color: #a7b9c3;
-}
-.drawing-input .field {
-  width: 95px;
-  margin: 0;
-}
-.drawing-input button {
-  height: 34px;
-}
 .loading {
   position: absolute;
   inset: 0;
@@ -375,29 +348,6 @@ input[type="checkbox"] {
 .notice span {
   flex: 1;
 }
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: #0009;
-  z-index: 10;
-}
-.modal-backdrop section {
-  max-width: 540px;
-  padding: 30px;
-  background: #252d35;
-  border: 1px solid #52606b;
-  border-radius: 10px;
-  box-shadow: 0 30px 90px #0008;
-}
-.modal-backdrop p {
-  color: #a8b7c3;
-  line-height: 1.8;
-}
-.modal-backdrop h2 {
-  color: #e6c19a;
-}
 p {
   line-height: 1.7;
 }
@@ -414,10 +364,6 @@ p {
   }
   footer {
     gap: 10px;
-  }
-  .drawing-input {
-    left: 16px;
-    transform: none;
   }
 }
 :root {
@@ -524,7 +470,6 @@ footer,
 }
 .field input,
 .transform-inputs input,
-select,
 .settings input[type="number"] {
   background-color: var(--input);
   color: var(--text);
@@ -536,18 +481,6 @@ select,
 nav button[aria-pressed="true"] {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.panel-heading {
-  width: 100%;
-  background: transparent;
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  padding: 8px 0;
-  margin-bottom: 8px;
-}
-.panel-heading h2 {
-  margin: 0;
 }
 .tool-group {
   position: relative;
@@ -574,21 +507,9 @@ nav button[aria-pressed="true"] {
   height: auto;
   padding: 10px;
 }
-.menu-dismiss {
-  position: fixed !important;
-  inset: 0;
-  width: 100% !important;
-  height: 100% !important;
-  background: transparent !important;
-  z-index: 7;
-  cursor: default;
-}
 
 .settings {
   position: relative;
-  margin: 0;
-}
-.settings summary {
   margin: 0;
 }
 .settings-content {
@@ -613,20 +534,8 @@ nav button[aria-pressed="true"] {
   width: 100%;
   margin-top: 6px;
 }
-.modal-backdrop section {
-  background: var(--panel);
-  border-color: var(--border);
-}
-.modal-backdrop p {
-  color: var(--text);
-}
 .objects button {
   color: var(--text);
-}
-.units-hint {
-  color: var(--muted);
-  font-size: 11px;
-  margin: 0 0 16px;
 }
 .inspector-hint {
   border-color: var(--border);
@@ -659,26 +568,6 @@ nav button[aria-pressed="true"] {
   text-overflow: ellipsis;
 }
 
-.settings summary {
-  list-style: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.settings summary::-webkit-details-marker {
-  display: none;
-}
-.settings summary::before {
-  content: "";
-  width: 0;
-  height: 0;
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-  border-bottom: 5px solid currentColor;
-}
-.settings[open] summary::before {
-  transform: rotate(180deg);
-}
 
 .object-rename {
   display: flex;
@@ -725,9 +614,10 @@ nav button[aria-pressed="true"] {
   border-bottom: 0;
   border-radius: 5px 5px 0 0;
 }
+/* Centered under the canvas, in line with the status-bar edge tab; AppFooter measures the axis. */
 .center-settings {
   position: absolute;
-  left: 50%;
+  left: var(--center-x, 50%);
   top: 50%;
   transform: translate(-50%, -50%);
   display: flex;
@@ -739,23 +629,21 @@ footer {
 }
 .status-message {
   min-width: 0;
-  max-width: 30%;
+  max-width: var(--status-max, 30%);
 }
 .cursor-coordinates {
   margin-left: auto;
 }
-.app-version {
+.measurements-hidden-notice {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   white-space: nowrap;
 }
-.settings summary::before {
-  border: 0;
-  border-left: 5px solid currentColor;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-}
-.settings[open] summary::before {
-  transform: rotate(-90deg);
+.measurements-hidden-notice button {
+  padding: 2px 8px;
+  font-size: 11px;
 }
 
 .edge-tab {
@@ -772,6 +660,12 @@ footer {
   height: 18px;
   transform: translateX(-50%);
 }
+/* Compact-layout and touch affordances; src/responsive.css shows them on phones and touch screens. */
+.edge-icon,
+.header-more,
+.transform-toolbox.path-drawing-actions {
+  display: none;
+}
 .settings-content {
   max-width: calc(100vw - 24px);
 }
@@ -781,14 +675,19 @@ footer {
     flex-wrap: wrap;
     align-content: space-around;
   }
+  /* Own row, still centered under the canvas: unequal side padding shifts the centered group. */
   .center-settings {
     position: static;
     transform: none;
     order: 3;
+    box-sizing: border-box;
     width: 100%;
     justify-content: center;
+    padding-left: max(0px, calc(var(--center-shift, 0px) * 2));
+    padding-right: max(0px, calc(var(--center-shift, 0px) * -2));
   }
-  .status-message {
+  .status-message,
+  footer:has(.measurements-hidden-notice) .status-message {
     max-width: 55%;
   }
 }
@@ -837,15 +736,6 @@ footer {
 }
 .settings-trigger.open::before {
   transform: rotate(-90deg);
-}
-.modal-backdrop [role="dialog"] {
-  max-width: 540px;
-  max-height: 90vh;
-  overflow: auto;
-  padding: 30px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
 }
 
 .transform-toolbox {
@@ -896,13 +786,15 @@ footer {
   overflow: auto;
   box-shadow: 0 4px 20px #0005;
 }
+/* ToolFieldPair: related values side by side in equal columns, labels above controls. */
 .transform-inputs {
-  display: flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .transform-inputs label {
   min-width: 0;
-  flex: 1;
 }
 .transform-inputs input {
   width: 100%;
@@ -1090,9 +982,6 @@ aside .actions {
 aside .inspector-hint > p { font-weight: 600; }
 aside .inspector-hint dd { opacity: .8; }
 
-.header-actions .feedback-link { color: inherit; text-decoration: none; border-radius: 4px; }
-.header-actions .feedback-link:hover { background: var(--border); }
-
 /* Stitch settings remain above their wider operation toolbar. */
 .transform-overlay:has(.stitch-toolbar) { flex-direction:column; }
 .transform-overlay > .stitch-options { bottom:72px; }
@@ -1112,6 +1001,10 @@ select {
   appearance: none;
   -webkit-appearance: none;
   font: inherit;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 7px;
   padding-right: 28px !important;
   background-color: var(--input);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4l3 3 3-3' stroke='%2395a5b4' stroke-width='1.5' fill='none'/%3E%3C/svg%3E");
@@ -1129,7 +1022,8 @@ select:disabled { opacity: .5; }
 
 .boolean-operand, .objects .object-select.boolean-operand { color: #e34646; }
 
-.boolean-picker {
+/* ObjectPickButton: a role on the left and the current object choice on the right. */
+.object-pick {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1137,24 +1031,27 @@ select:disabled { opacity: .5; }
   text-align: left;
   min-height: 36px;
 }
-.boolean-picker-label { flex-shrink: 0; }
-.boolean-picker[aria-pressed="true"] {
+/* Long labels wrap in narrow popovers so the short choice value always stays visible. */
+.object-pick-label { min-width: 0; }
+/* Pressed choices in tool popovers: object pickers, pivot modes and align actions. */
+.object-pick[aria-pressed="true"],
+.pivot-modes button[aria-pressed="true"],
+.align-buttons button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 12%, var(--panel));
   border-color: var(--accent);
   color: var(--accent);
 }
-.boolean-picker:focus-visible {
+.object-pick:focus-visible,
+.pivot-modes button:focus-visible,
+.align-buttons button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.boolean-object-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.object-pick-value {
+  flex-shrink: 0;
   white-space: nowrap;
+  text-align: right;
 }
-.boolean-picker .boolean-object-name { text-align: right; }
-.path-copy-options > label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 .tool-object-picker {
   display: flex;
@@ -1168,17 +1065,57 @@ select:disabled { opacity: .5; }
   margin: 4px 0;
 }
 
-.corner-inputs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.corner-inputs select { width: 100%; }
-.corner-inputs label:has(> select) { display:block; }
+.corner-inputs { display: grid; gap: 6px; }
 
-.array-options .transform-inputs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-.array-options .transform-inputs label { min-width:0; }
-.array-options .transform-inputs input { width:100%; box-sizing:border-box; }
+.array-options .transform-inputs { gap:8px; }
 .array-options { max-height:min(72vh,calc(100dvh - 180px)); }
+
+/* ToolField: one labelled tool setting with the label left and a fixed-width control right. */
+.tool-field { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0; }
+.tool-field > span { min-width:0; }
+.tool-field > input:not([type="checkbox"]),
+.tool-field > select,
+.tool-field > .tool-field-control { flex:0 0 135px; width:135px; box-sizing:border-box; }
+.tool-field input:not([type="checkbox"]),
+.tool-field select {
+  background-color: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px;
+}
+.tool-field input[aria-invalid="true"] { border-color: #ed907f; }
+/* A value with attached buttons, such as stitch spacing with its presets menu. */
+.tool-field-control { display:flex; border:1px solid var(--border); border-radius:4px; overflow:hidden; }
+.tool-field .tool-field-control input { width:0; min-width:0; flex:1; border:0; border-radius:0; }
 
 /* Shared spacing for inline select labels; stronger stacked layouts retain their display. */
 label:has(> select) { display:flex; align-items:center; column-gap:8px !important; row-gap:6px; }
+.variables-content {
+  width: 440px;
+  max-height: min(70vh, 560px);
+  overflow: auto;
+}
+.variable-hints {
+  position: fixed;
+  z-index: 1000;
+  margin: 0;
+  padding: 3px 0;
+  max-height: 220px;
+  overflow: auto;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px #0005;
+  font: 12px monospace;
+}
+.variable-hints li { padding: 4px 8px; cursor: pointer; color: var(--text); white-space: nowrap; }
+.variable-hints li:hover,
+.variable-hints li[aria-selected="true"] { background: var(--accent); color: var(--panel); }
+.startup-error-stack {
+  margin: 12px 0 0;
+  white-space: pre-wrap;
+  font-size: 11px;
+  opacity: 0.8;
+}

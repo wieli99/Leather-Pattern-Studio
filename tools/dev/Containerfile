@@ -1,4 +1,4 @@
-FROM docker.io/library/rust:1.90-bookworm AS rust
+FROM docker.io/library/rust:1.94-bookworm AS rust
 FROM docker.io/library/node:22-bookworm
 COPY --from=rust /usr/local/cargo /usr/local/cargo
 COPY --from=rust /usr/local/rustup /usr/local/rustup

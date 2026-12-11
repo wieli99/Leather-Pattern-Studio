@@ -1,4 +1,5 @@
 import "./style.css";
+import "./responsive.css";
 import "./textFonts.css";
 import { prepareDevelopmentStartup } from "./developmentStartup";
 async function start() {
@@ -12,12 +13,22 @@ async function start() {
   const app = createApp(App);
   const { numericWheel } = await import("./vue/numericWheel");
   app.directive("numeric-wheel", numericWheel);
+  const { variableHints } = await import("./vue/variableHints");
+  app.directive("variable-hints", variableHints);
   app.mount("#root");
 }
 void start().catch((error) => {
+  console.error("Editor startup failed", error);
   const root = document.getElementById("root");
   if (root) {
     root.setAttribute("role", "alert");
     root.textContent = error instanceof Error ? error.message : String(error);
+    // Show where it failed so bug reports and test snapshots capture the cause.
+    if (error instanceof Error && error.stack) {
+      const stack = document.createElement("pre");
+      stack.className = "startup-error-stack";
+      stack.textContent = error.stack;
+      root.append(stack);
+    }
   }
 });

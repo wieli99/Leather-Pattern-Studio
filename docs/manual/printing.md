@@ -1,8 +1,10 @@
 # Print layouts and export
 
-Print tabs arrange linked copies of Model objects and independent text, measurements, indicators, and images on physical sheets. They start empty, and new projects have only **Model**. Editing a source on Model updates its linked print copies without changing their print position or rotation.
+Print tabs arrange linked copies of Model objects and independent text, measurements, indicators, and images on physical sheets. They start empty. A project without print layouts shows an **A4** tab beside **Model**; select it to create an A4 layout with a 10 mm margin in the project units. The project is unchanged until you select it, and the tab returns after you delete every layout. Editing a source on Model updates its linked print copies without changing their print position or rotation.
 
 ## Create and configure a layout
+
+To use another paper format or several layouts:
 
 1. Press **+** beside the workspace tabs.
 2. Choose A5–A0, Letter, Legal, Tabloid, or **Custom**. Custom width, height, and margin entries use the selected units.
@@ -19,9 +21,9 @@ Drag print tabs left or right to reorder them. An empty dashed outline reserves 
 
 ## Draw directly on a print tab
 
-The left tool sidebar uses the same button layout, selection styling, and shortcut captions as Model. Print keeps its own existing tool set: Select, Move, Rotate, Mirror, Text, Measurements, Drawing tools, Import image, Undo, Redo, and Fit.
+The left tool sidebar uses the same button layout, selection styling, and shortcut captions as Model. Print keeps its own existing tool set: Select, Move, Rotate, Mirror, Align and distribute, Text, Measurements, Drawing tools, Import image, Undo, Redo, and Fit.
 
-Choose **Text (T)**, **Measurements (D)**, **Drawing tools (A)**, or **Import image** below Mirror in the print toolbar. Measurements contains Measurement, Square size guide, and Ruler size guide; D and Shift+D cycle these variants. Drawing tools contains Arrow, Bodyless arrow, and Crosshair; A and Shift+A cycle these variants. Placement, numeric construction fields, Shift constraints, Alt snapping bypass, and cancellation work as on Model. Measurements use this layout’s units.
+Choose **Text (T)**, **Measurements (D)**, **Drawing tools (A)**, or **Import image** below Align and distribute in the print toolbar. Measurements contains Measurement, Square size guide, and Ruler size guide; D and Shift+D cycle these variants. Drawing tools contains Arrow, Bodyless arrow, and Crosshair; A and Shift+A cycle these variants. Placement, numeric construction fields (Tab enters them, Enter confirms and returns to the canvas), Shift constraints, Alt snapping bypass, and cancellation work as on Model. Measurements use this layout’s units.
 
 New objects belong only to the active print tab. They are never linked or synced to Model or another print tab. Select an independent object to edit its Properties below Pages in the right sidebar. Double-click text on paper to edit it; Ctrl/⌘+Enter applies and Escape cancels. Image import uses the same formats and initial viewport-relative size as Model. Each completed creation or edit is one undo step; switching tabs cancels unfinished placement.
 
@@ -54,13 +56,19 @@ Select a row in **Print objects**, or click artwork on paper. Shift-click rows f
 ## Manage linked and independent copies
 
 - **Hide** and **Lock** affect only print instances. Model visibility and locking are independent.
-- The **chain** button after Hide and Lock unlinks an imported object from Model immediately, preserving its current geometry, dimensions, text, images, styles, and stitching. Unlinking an imported folder freezes its entire current subtree and stops membership updates. Individual children can also be unlinked while their folder stays linked. Detached artwork survives changes to or deletion of its Model source.
+- The **chain** button after Hide and Lock unlinks an imported object from Model immediately, preserving its current geometry, dimensions, text, images, styles, and stitching. Unlinking an imported folder freezes its entire current subtree and stops membership updates. Individual children can also be unlinked; their folder then stops following Model membership (see below). Detached artwork survives changes to or deletion of its Model source.
 - An unlinked entry shows a disabled **broken chain** button. Its hint reads “Unlinked. Cannot be re-linked; use Undo to restore the link.” There is no re-link action; normal Undo restores the link and Redo detaches it again. Unlinking is one undo step. Locally created folders have no chain button.
 - Ctrl/⌘+C copies selected print placements; Ctrl/⌘+V pastes copies at the pointer, preserving their offsets from the pointer at copy time, just like Model. Keep the pointer over the print canvas and finish active edits first. All selectable objects and groups can be copied between Model and print tabs, and between print tabs. Pasted print objects are independent snapshots; pasted Model objects are ordinary independent objects. Physical dimensions and appearance are preserved across different tab units.
 - Right-click a Print objects entry for **Duplicate**, **Group**, and **Delete**. Right-clicking a selected entry preserves the selection; right-clicking another entry selects it. **Duplicate** preserves the original’s linked or unlinked status, while copy/paste always creates independent objects. **Group** groups selected siblings.
 - Double-click a row name to rename it locally.
-- Drag rows to reorder them. An empty dashed outline shows the destination, and surrounding rows move aside. Use the upper or lower half of an object row to place items before or after it; use the middle of a folder row to append inside it. Dragging a selected row moves the selected movable items together in tree order. A floating preview shows the number of moved items. Drop on the outlined area below the last row to append a free item at the top level. Linked children remain within their imported-folder boundary; a selection that crosses those boundaries cannot move together. Escape cancels. Each completed move is one undo step.
-- **Delete** removes print placements. Removing a child from an imported folder suppresses it for that import, so future source edits do not immediately restore it. Import again to obtain another copy.
+- Drag rows to reorder them. An empty dashed outline shows the destination, and surrounding rows move aside. Use the upper or lower half of an object row to place items before or after it; use the middle of a folder row to append inside it. Dragging a selected row moves the selected movable items together in tree order. A floating preview shows the number of moved items. Drop on the outlined area below the last row to append a free item at the top level. Reordering inside an imported folder keeps it linked. Moving rows into or out of an imported folder stops that folder following Model membership (see below). Escape cancels. Each completed move is one undo step.
+- **Delete** removes print placements. Deleting an entire imported folder removes it; other imports are unaffected.
+
+An imported folder is linked either as a whole or member by member, never partially:
+
+- While an imported folder is intact, objects and subfolders added to, changed in, or deleted from its Model folder are added to, changed in, or deleted from that import too.
+- Deleting, unlinking, or moving a single member out of the folder, or moving another row into it, turns it into an ordinary print folder. Its remaining objects stay linked individually and still follow geometry, style, and deletion changes, but objects added to the Model folder are no longer imported. Intact subfolders stay linked as whole folders. The folder loses its chain button. Use Undo to restore the whole-folder link.
+- You can import a folder and any of its members as often as you like, including a member that is already part of an imported folder. Every import is a separate link; deleting or unlinking one import does not affect the others.
 
 ![Linked and unlinked print object controls](/manual/images/print-unlink.png)
 
@@ -79,6 +87,12 @@ Return to Model to edit source geometry, resize pattern pieces, or paste styling
 ![Select-mode rotation ring](/manual/images/print-gizmo.png)
 
 ![Rotation preview with degree readout](/manual/images/print-rotation-readout.png)
+
+## Align and distribute print objects
+
+Select placements or groups and choose **Align and distribute (L)** in the print toolbar. The panel matches [Align and distribute](#transforms/align-and-distribute) on Model: choose up to one Horizontal and one Vertical arrangement, a **Relative to** reference, and Equal or Exact **Gaps**. A selected group moves as one object. Positions use the layout's units and each placement's outer bounds; attached stitching does not widen its piece.
+
+While the panel is open, canvas drags do not move artwork and there is no pivot. Apply, Enter, or right-click moves the placements in one undo step; Escape or Cancel discards the preview, and V returns to Select. Relative to and Gaps are shared with Model.
 
 ## Pages and assembly
 
@@ -105,9 +119,9 @@ The wheel pans vertically; horizontal trackpad scrolling pans horizontally. Ctrl
 ## Preview and export
 
 1. Activate the print tab and press **Export** in the header.
-2. Choose **PDF**, **SVG**, **PNG (300 DPI)**, or **DXF (outlines only)**.
+2. Choose **PDF**, **SVG**, **PNG (300 DPI)**, or **DXF (cutting layers)**.
 3. Inspect the generated, non-editable preview. Use Previous/Next page and Preview zoom.
-4. Press **Export** to download the generated artifact.
+4. Press **Export** to download the generated artifact. The desktop application asks where to save it instead, starting where the project was last exported; see [Desktop application](#files/desktop-application).
 
 PDF contains all sheets as vector pages, with images embedded. SVG and PNG produce one file for one sheet; multiple sheets are packaged as numbered files in a ZIP. Pages run left-to-right, then top-to-bottom, including deliberately added blank pages. SVG includes physical millimetre dimensions and an embedded print font; PNG includes 300-DPI resolution metadata.
 
@@ -119,6 +133,14 @@ Export and PDF preview work offline after caching completes. See [Files, recover
 
 ### DXF for cutting software
 
-DXF downloads one continuous drawing of visible pattern outlines at actual size in millimetres. Complete outlines cross paper boundaries without clipping; paper margins, screen gutters and assembly marks are omitted. Placement, rotation, mirroring and repeated copies are preserved. Stitch holes, stitch-only objects, images, text, measurements, indicators and fills are omitted. The preview shows the exported outlines in black on a white background.
+DXF downloads one continuous drawing at actual size in millimetres, split into colour-coded layers that cutting software can assign to separate operations. Tick the layers to include beside the format:
+
+- **Cut outlines** (layer `CUT`, red): piece outlines and cutout areas.
+- **Stitch holes** (layer `STITCH_HOLES`, blue): every stitch hole at its printed size and angle. Round holes are circles; French, Japanese and flat holes are closed outlines.
+- **Markings** (layer `MARKINGS`, green): outlines of skiving and glueing areas, and dashed or dotted outlines such as fold lines, for scoring or engraving.
+
+![DXF export with cut, stitch-hole and marking layers](/manual/images/print-dxf-layers.png)
+
+The file lists markings first, then stitch holes, then cut outlines; within each layer, enclosed outlines such as cutouts come before the outline around them. Software that follows file order therefore finishes inner work before freeing a piece. Every file of a layout shares the same origin whichever layers you tick, so separate holes and cut files stay registered. Entities take their colour from their layer, so recolouring a layer in your cutting software recolours its contents. If a stitching run cannot be computed, the dialog names the piece and the export continues without that run. Complete outlines cross paper boundaries without clipping; paper margins, screen gutters and assembly marks are omitted. Placement, rotation, mirroring and repeated copies are preserved. Text, images, measurements, indicators and fill patterns are omitted. The preview shows each layer in its colour on a white background. If the chosen layers contain nothing, the dialog says so and Export stays disabled.
 
 Curves export as closely spaced straight segments. Closed outlines, including closed curves and full-circle arcs, stay closed; open paths stay open. Excessively complex outlines or layouts report an export error rather than reducing accuracy. Import using millimetres if your cutting software does not detect units. Check a known dimension after import. Arrange pieces and configure kerf, cutting order and machine settings in your cutting software. DXF export does not nest pieces or remove overlapping copies.

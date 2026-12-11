@@ -170,12 +170,52 @@ test("panel edge tabs hide and restore print panels and share visibility with Mo
   await expect(page.getByRole("navigation", { name: "Print tools", exact: true })).toBeVisible();
 });
 
+test("the default A4 tab creates a print layout on first use", async ({
+  page,
+}) => {
+  await load(page);
+  await page.getByRole("tab", { name: "A4", exact: true }).click();
+  await expect(
+    page.getByRole("tab", { name: "A4", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(
+    page.getByRole("navigation", { name: "Print tools", exact: true }),
+  ).toBeVisible();
+  const [layout] = (await save(page)).printLayouts;
+  expect(layout).toMatchObject({
+    name: "A4",
+    width: 210,
+    height: 297,
+    margin: 10,
+    units: "mm",
+    pages: [{ column: 0, row: 0 }],
+    instances: [],
+  });
+  await page.getByRole("tab", { selected: true }).click({ button: "right" });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("menuitem", { name: "Delete layout", exact: true })
+    .click();
+  await expect(
+    page.getByRole("tab", { name: "Model", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("tab", { name: "A4", exact: true }),
+  ).toHaveAttribute("aria-selected", "false");
+});
+
 test("layouts are optional, import folders repeatedly, arrange copies, persist, and undo", async ({
   page,
 }) => {
   await load(page);
-  await expect(page.getByRole("tab")).toHaveCount(1);
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(
+    page.getByRole("tab", { name: "A4", exact: true }),
+  ).toHaveAttribute("aria-selected", "false");
+  expect((await save(page)).printLayouts ?? []).toHaveLength(0);
   await create(page);
+  await expect(page.getByRole("tab")).toHaveCount(2);
   await expect(
     page.getByRole("button", { name: "Rectangle (R)", exact: true }),
   ).toBeHidden();
@@ -201,7 +241,7 @@ test("layouts are optional, import folders repeatedly, arrange copies, persist, 
   await page.getByLabel("Print rotation", { exact: true }).press("ArrowDown");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   const doc = await save(page);
-  expect(doc.version).toBe(24);
+  expect(doc.version).toBe(25);
   expect(doc.printLayouts).toHaveLength(1);
   expect(doc.printLayouts[0].instances).toHaveLength(2);
   expect(doc.shapes[0]).toMatchObject(rectangle);
@@ -286,6 +326,46 @@ test("exports actual PDF, SVG and PNG previews with physical page sizes", { tag:
   const chunk = bytes.indexOf(Buffer.from("pHYs"));
   expect(chunk).toBeGreaterThan(0);
   expect(bytes.readUInt32BE(chunk + 4)).toBe(11811);
+});
+test("DXF export chooses cutting layers and reports empty selections", { tag: "@manual" }, async ({ page }) => {
+  test.setTimeout(60000);
+  await load(page, [
+    { id: "skive", name: "Skive", kind: "rectangle", points: [{ x: 10, y: 10 }, { x: 30, y: 30 }], radius: 0, rotation: 0, fillMode: "skiving" },
+    { id: "slot", name: "Slot", kind: "rectangle", points: [{ x: 45, y: 12 }, { x: 70, y: 18 }], radius: 2, rotation: 0, fillMode: "cutout" },
+  ], [{ id: "stitches", shapeId: "piece", edges: ["rectangle:2:edge:0"], side: 1,
+    settings: { style: "french", spacing: 4, inset: 3, alignment: "center" }, closed: false }]);
+  await create(page);
+  await page.getByRole("button", { name: "Import Pattern", exact: true }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export print layout" });
+  const exportButton = dialog.getByRole("button", { name: "Export", exact: true });
+  await expect(exportButton).toBeEnabled({ timeout: 40000 });
+  await dialog.getByLabel("Format", { exact: true }).selectOption("dxf");
+  const layers = dialog.getByRole("group", { name: "DXF layers" });
+  const names = ["Cut outlines", "Stitch holes", "Markings"];
+  for (const name of names)
+    await expect(layers.getByRole("checkbox", { name, exact: true })).toBeChecked();
+  await expect(exportButton).toBeEnabled();
+  await manualScreenshot(page, "print-dxf-layers.png");
+  let pending = page.waitForEvent("download");
+  await exportButton.click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe("A4.dxf");
+  const chunks: Buffer[] = [];
+  for await (const chunk of (await download.createReadStream())!) chunks.push(chunk);
+  const text = Buffer.concat(chunks).toString();
+  for (const layer of ["CUT", "STITCH_HOLES", "MARKINGS"])
+    expect(text).toContain(`AcDbEntity\r\n8\r\n${layer}\r\n`);
+  expect(text).toMatch(/AcDbLayerTableRecord\r\n2\r\nCUT\r\n70\r\n0\r\n62\r\n1\r\n/);
+  for (const name of names)
+    await layers.getByRole("checkbox", { name, exact: true }).uncheck();
+  await expect(dialog.getByRole("alert")).toContainText("Choose at least one layer to export");
+  await expect(exportButton).toBeDisabled();
+  await layers.getByRole("checkbox", { name: "Cut outlines", exact: true }).check();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(exportButton).toBeEnabled();
+  await dialog.getByLabel("Format", { exact: true }).selectOption("pdf");
+  await expect(layers).toHaveCount(0);
 });
 test("custom paper units, settings, page additions, and cancellation", async ({
   page,
@@ -808,14 +888,24 @@ test("dropping a moved object retains its final preview while the worker commits
   await page.getByRole("button", { name: "Import Piece", exact: true }).click();
   const canvas = page.getByLabel("Print layout canvas"),
     box = (await canvas.boundingBox())!;
+  // The darkest red value in a short column across the piece's top edge, so
+  // engine-specific subpixel placement of the 1px outline cannot miss it.
   const sample = () =>
     canvas.evaluate((el) => {
       const c = el as HTMLCanvasElement,
-        ratio = c.width / c.clientWidth;
-      return c
-        .getContext("2d")!
-        .getImageData(Math.round(260 * ratio), Math.round(307 * ratio), 1, 1)
-        .data[0];
+        ratio = c.width / c.clientWidth,
+        data = c
+          .getContext("2d")!
+          .getImageData(
+            Math.round(260 * ratio),
+            Math.round(302 * ratio),
+            1,
+            Math.round(11 * ratio),
+          ).data;
+      let darkest = 255;
+      for (let i = 0; i < data.length; i += 4)
+        darkest = Math.min(darkest, data[i]);
+      return darkest;
     });
   await expect.poll(sample).toBeLessThan(240);
   await page.evaluate(() => {
@@ -837,12 +927,18 @@ test("dropping a moved object retains its final preview while the worker commits
       result: number[] = [];
     for (let i = 0; i < 8; i++) {
       await new Promise(requestAnimationFrame);
-      result.push(
-        c
-          .getContext("2d")!
-          .getImageData(Math.round(260 * ratio), Math.round(307 * ratio), 1, 1)
-          .data[0],
-      );
+      const data = c
+        .getContext("2d")!
+        .getImageData(
+          Math.round(260 * ratio),
+          Math.round(302 * ratio),
+          1,
+          Math.round(11 * ratio),
+        ).data;
+      let darkest = 255;
+      for (let j = 0; j < data.length; j += 4)
+        darkest = Math.min(darkest, data[j]);
+      result.push(darkest);
     }
     return result;
   });
@@ -1313,7 +1409,10 @@ test("unlink buttons freeze imported objects and folders with undo and persisten
   await expect(child).toBeEnabled();
   await page.locator(".print-workspace").getByRole("button", { name: "Redo", exact: true }).click();
   await expect(broken).toBeDisabled();
+  // Unlinking one child turns its folder into individual links, so it has no folder chain.
+  await expect(tree.getByRole("button", { name: "Unlink print Pattern", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Import Piece", exact: true }).click();
+  await page.getByRole("button", { name: "Import Pattern", exact: true }).click();
   await tree.getByRole("button", { name: "Unlink print Pattern", exact: true }).click();
   await expect(tree.getByRole("button", { name: "Unlinked print Pattern", exact: true })).toBeDisabled();
   await manualScreenshot(page.locator(".print-workspace"), "print-unlink.png");
@@ -1322,16 +1421,36 @@ test("unlink buttons freeze imported objects and folders with undo and persisten
   await page.keyboard.press("Delete");
   await expect(page.locator(".object-select")).toHaveCount(0);
   const deleted = await save(page);
-  expect(deleted.printLayouts[0].instances).toHaveLength(1);
-  expect(deleted.printLayouts[0].instances[0].snapshot).toBeDefined();
+  expect(deleted.printLayouts[0].instances).toHaveLength(2);
+  expect(deleted.printLayouts[0].instances.every((i: { snapshot?: unknown }) => i.snapshot)).toBe(true);
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await (await chooser).setFiles({ name: "detached.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(deleted)) });
   await page.getByRole("tab", { name: "A4", exact: true }).click();
-  await expect(broken).toBeDisabled();
+  await expect(broken).toHaveCount(2);
+  for (const button of await broken.all()) await expect(button).toBeDisabled();
   expect((await save(page)).printLayouts[0].instances).toEqual(deleted.printLayouts[0].instances);
 });
 
+
+test("drawing a size guide keeps imported copies linked to their source", async ({ page }) => {
+  await load(page);
+  await create(page);
+  await page.getByRole("button", { name: "Import Piece", exact: true }).click();
+  const tree = page.getByLabel("Print object tree");
+  await expect(tree.getByRole("button", { name: "Unlink print Piece", exact: true })).toBeEnabled();
+  const canvas = page.getByLabel("Print layout canvas");
+  await page.getByRole("button", { name: "Measurements (D)", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitemradio", { name: "Ruler size guide", exact: true }).click();
+  await canvas.click({ position: { x: 180, y: 400 } });
+  await canvas.click({ position: { x: 380, y: 400 } });
+  await expect(page.locator(".print-workspace .object-properties")).toBeVisible();
+  await expect(tree.getByRole("button", { name: "Unlink print Piece", exact: true })).toBeEnabled();
+  const saved = await save(page);
+  const instances = saved.printLayouts[0].instances;
+  expect(instances).toHaveLength(2);
+  expect(instances.find((item: { sourceId: string }) => item.sourceId === "piece")).not.toHaveProperty("snapshot");
+});
 
 test("detached print copies duplicate and paste after their Model source is deleted", async ({ page }) => {
   await load(page);
@@ -1611,7 +1730,7 @@ test("print drawing layout and previews avoid asynchronous image generation", as
   await load(page); await create(page);
   const rail = page.getByRole("navigation", { name: "Print tools" });
   const order = await rail.locator('button[aria-label], [role=separator]').evaluateAll(elements => elements.map(el => el.getAttribute('aria-label') ?? 'separator'));
-  expect(order.slice(0, 10)).toEqual(['Select (V)', 'Move (G)', 'Rotate (E)', 'Mirror (M)', 'separator', 'Text (T)', 'Measurements (D)', 'Drawing tools (A)', 'Import image', 'separator']);
+  expect(order.slice(0, 11)).toEqual(['Select (V)', 'Move (G)', 'Rotate (E)', 'Mirror (M)', 'Align and distribute (L)', 'separator', 'Text (T)', 'Measurements (D)', 'Drawing tools (A)', 'Import image', 'separator']);
   const canvas = page.getByLabel('Print layout canvas');
   await page.getByRole('button', { name: 'Measurements (D)', exact: true }).click({button: 'right'});
   await page.getByRole('menuitemradio', { name: 'Ruler size guide', exact: true }).click();
@@ -1754,7 +1873,7 @@ test("print rail matches Model button presentation without extra drawing tools",
   expect(await printSelect.locator("svg").innerHTML()).toBe(icon);
   await page.getByRole("button",{name:"Import Piece",exact:true}).click();
   await page.getByLabel("Print object tree").getByRole("button",{name:"Piece",exact:true}).click();
-  for (const [label, key] of [["Select", "V"], ["Move", "G"], ["Rotate", "E"], ["Mirror", "M"]]) {
+  for (const [label, key] of [["Select", "V"], ["Move", "G"], ["Rotate", "E"], ["Mirror", "M"], ["Align and distribute", "L"]]) {
     const button = rail.getByRole("button", { name: `${label} (${key})`, exact: true });
     await expect(button.locator("small")).toHaveText(key);
     await button.click();
@@ -1877,4 +1996,103 @@ test("favorites return immediately when switching back to Model", async ({page})
  await page.getByRole("tab",{name:"A4",exact:true}).click();
  await page.getByRole("tab",{name:"Model",exact:true}).click();
  await expect(page.getByRole("button",{name:"Search tools",exact:true})).toBeVisible();
+});
+
+test("Tab focuses print measurement fields and Enter returns focus to the print canvas", async ({ page }) => {
+  await load(page);
+  await create(page);
+  const canvas = page.getByLabel("Print layout canvas");
+  const box = (await canvas.boundingBox())!;
+  await canvas.focus();
+  await page.keyboard.press("d");
+  await canvas.click({ position: { x: 170, y: 230 } });
+  await page.mouse.move(box.x + 250, box.y + 230);
+  await canvas.press("Tab");
+  const fields = page.locator(".print-canvas .construction-measurements input");
+  await expect(fields.first()).toBeFocused();
+  await fields.first().pressSequentially("50");
+  await fields.first().press("Enter");
+  await expect(canvas).toBeFocused();
+  await page.mouse.move(box.x + 250, box.y + 260);
+  await canvas.press("Tab");
+  const offset = page.getByRole("textbox", { name: "Offset", exact: true });
+  await expect(offset).toBeFocused();
+  await offset.pressSequentially("5");
+  await offset.press("Enter");
+  await expect(canvas).toBeFocused();
+  await expect.poll(async () => (await save(page)).printLayouts[0].instances.length).toBe(1);
+  const measurement = (await save(page)).printLayouts[0].instances[0].snapshot.shape;
+  expect(measurement.kind).toBe("measurement");
+  const [start, end] = measurement.points;
+  expect(Math.hypot(end.x - start.x, end.y - start.y)).toBeCloseTo(50, 6);
+  expect(Math.abs(measurement.measurementOffset)).toBeCloseTo(5, 6);
+});
+
+test("Print aligns and spaces placed objects from the rail or L, as one undo step", async ({ page }) => {
+  await load(page, [{ ...rectangle, id: "other", name: "Other", points: [{ x: 120, y: 30 }, { x: 140, y: 50 }] }]);
+  await create(page);
+  await page.getByRole("button", { name: "Import Pattern", exact: true }).click();
+  const original = await save(page);
+  const position = (doc: any, id: string) => doc.printLayouts[0].instances.find((i: any) => i.sourceId === id);
+  const tree = page.getByLabel("Print object tree");
+  await tree.getByRole("button", { name: "Piece", exact: true }).click();
+  await tree.getByRole("button", { name: "Other", exact: true }).click({ modifiers: ["Shift"] });
+  const canvas = page.getByLabel("Print layout canvas");
+  await canvas.focus();
+  await page.keyboard.press("l");
+  const rail = page.getByRole("button", { name: "Align and distribute (L)", exact: true });
+  await expect(rail).toHaveAttribute("aria-pressed", "true");
+  const popup = page.locator(".print-transform");
+  const apply = popup.getByRole("button", { name: "Apply", exact: true });
+  await expect(popup.getByText("Align and distribute", { exact: true })).toBeVisible();
+  // Gizmo, pivot and transform fields belong to Move, Rotate and Mirror only.
+  await expect(popup.getByLabel("Print move X")).toHaveCount(0);
+  await expect(popup.getByRole("button", { name: "Equalize horizontal gaps" })).toBeDisabled();
+  await popup.getByLabel("Align relative to").selectOption("first");
+  await popup.getByRole("button", { name: "Align top edges" }).click();
+  await expect(apply).toBeEnabled();
+  // Canvas drags do not move objects while Align is open.
+  await canvas.dragTo(canvas, { sourcePosition: { x: 300, y: 300 }, targetPosition: { x: 360, y: 340 } });
+  await page.keyboard.press("Enter");
+  await expect(popup).toHaveCount(0);
+  let doc = await save(page);
+  expect(position(doc, "piece")).toMatchObject({ x: position(original, "piece").x, y: position(original, "piece").y });
+  expect(position(doc, "other").x).toBeCloseTo(position(original, "other").x);
+  expect(position(doc, "other").y).not.toBeCloseTo(position(original, "other").y);
+
+  // Reopening with the same choice finds nothing to move.
+  await rail.click();
+  await popup.getByRole("button", { name: "Align top edges" }).click();
+  await expect(popup.getByRole("status")).toHaveText("Already arranged this way.");
+  await popup.getByRole("button", { name: "Align top edges" }).click();
+
+  // An exact gap of zero butts the two pieces together, with Piece kept in place.
+  await popup.getByLabel("Gap spacing").selectOption("exact");
+  await popup.getByLabel("Exact gap").fill("0");
+  await popup.getByLabel("Exact gap").press("Enter");
+  await popup.getByRole("button", { name: "Equalize horizontal gaps" }).click();
+  await apply.click();
+  doc = await save(page);
+  expect(position(doc, "piece").x).toBeCloseTo(position(original, "piece").x);
+  // Piece is 80 mm wide (plus its corner radius does not widen it), Other follows at its right edge.
+  expect(position(doc, "other").x - position(original, "other").x).toBeCloseTo(-40);
+  await rail.click();
+  await popup.getByRole("button", { name: "Equalize horizontal gaps" }).click();
+  await expect(popup.getByRole("status")).toHaveText("Already arranged this way.");
+  await page.keyboard.press("Escape");
+  await expect(popup).toHaveCount(0);
+  // V leaves Align for the Select tool; Align has no pivot to place.
+  await page.keyboard.press("l");
+  await expect(popup).toBeVisible();
+  await canvas.focus();
+  await page.keyboard.press("v");
+  await expect(popup).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Select (V)", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+  // Each Apply was one undo step.
+  await canvas.focus();
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  doc = await save(page);
+  expect(position(doc, "other")).toMatchObject({ x: position(original, "other").x, y: position(original, "other").y });
 });

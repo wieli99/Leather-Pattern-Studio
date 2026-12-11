@@ -5,15 +5,20 @@ export interface HintState {
   mode: Mode;
   units?: string;
   stitchMode?: boolean;
-  stitchTool?: string | null;
-  stitchTransferPlacement?: { phase?: "hover" | "placed" } | null;
-  editingStitchHoles?: boolean;
-  addingStitchRun?: boolean;
+  stitch?: {
+    tool?: string | null;
+    transferPlacement?: { phase?: "hover" | "placed" } | null;
+    editingHoles?: boolean;
+    addingRun?: boolean;
+  };
 
   pending: readonly unknown[];
   selected: readonly string[];
+  segmentSelection?: readonly unknown[];
   transformTool: "move" | "rotate" | "scale" | "mirror" | "corner" | null;
   offsetActive?: boolean;
+  alignActive?: boolean;
+  calibration?: { stage: "point1" | "point2" | "review"; confirmed?: unknown } | null;
   trimMode?: boolean;
   objectPicker?: boolean;
   array?: { kind: string } | null;
@@ -21,7 +26,7 @@ export interface HintState {
   arrayStage?: "endpoint1" | "endpoint2" | "center" | "review";
   pathCopy?: { picker: "source" | "path" | null } | null;
   booleanOperation?: string | null;
-  booleanPicker?: "target" | "cutters" | null;
+  boolean?: { picker: "target" | "cutters" | null } | null;
   placingPivot: boolean;
   active?: readonly { kind: string }[];
   measurementFields?: readonly string[];
@@ -55,6 +60,8 @@ function canvasHelp(s: HintState, hint: EditorHint): EditorHint {
     s.booleanOperation ||
     s.transformTool ||
     s.offsetActive ||
+    s.alignActive ||
+    s.calibration ||
     s.stitchMode ||
     s.objectPicker ||
     s.trimMode
@@ -76,7 +83,7 @@ function canvasHelp(s: HintState, hint: EditorHint): EditorHint {
   }
   controls.push(
     { id: "pan", gesture: "Space+drag / Middle-drag", action: "Pan" },
-    ...(!s.stitchTransferPlacement
+    ...(!s.stitch?.transferPlacement
       ? [{ id: "scroll", gesture: "Scroll", action: "Pan" }]
       : []),
     { id: "zoom", gesture: "Ctrl/⌘+scroll", action: "Zoom" },
@@ -234,12 +241,12 @@ function buildHint(
   }
   if (s.booleanOperation) {
     action =
-      s.booleanPicker === "target"
+      s.boolean?.picker === "target"
         ? "Choose a target from the original objects."
-        : s.booleanPicker === "cutters"
+        : s.boolean?.picker === "cutters"
           ? "Choose objects to add or remove from the operation."
           : "Review the result, or activate a picker to change the objects.";
-    if (s.booleanPicker !== "target")
+    if (s.boolean?.picker !== "target")
       add("apply", "Enter on canvas / Right-click", "Apply");
     add("buttons", "Enter / Space on a button", "Activate button");
     add("fields", "Tab / Shift+Tab", "Next / previous control");
@@ -247,7 +254,7 @@ function buildHint(
     return { action, controls };
   }
   if (s.stitchMode) {
-    if (s.stitchTool === null)
+    if (s.stitch?.tool === null)
       return {
         action: "Select a stitching tool below, or click a line to edit it.",
         controls: [
@@ -275,8 +282,8 @@ function buildHint(
         ],
       };
     if (
-      s.stitchTool &&
-      ["link", "unlink", "merge", "split", "delete"].includes(s.stitchTool)
+      s.stitch?.tool &&
+      ["link", "unlink", "merge", "split", "delete"].includes(s.stitch?.tool)
     )
       return {
         action:
@@ -295,7 +302,7 @@ function buildHint(
           { id: "stitch-cancel", gesture: "Esc", action: "Discard preview" },
         ],
       };
-    if (s.stitchTool === "continue")
+    if (s.stitch?.tool === "continue")
       return {
         action:
           "Continue the selected section; review its spacing.",
@@ -317,7 +324,7 @@ function buildHint(
           },
         ],
       };
-    if (s.stitchTransferPlacement)
+    if (s.stitch?.transferPlacement)
       return {
         action:
           "Click to place the transfer preview, then confirm it.",
@@ -337,9 +344,9 @@ function buildHint(
         ],
       };
     return {
-      action: s.editingStitchHoles
+      action: s.stitch?.editingHoles
         ? "Ctrl-click a hole; Ctrl+Shift-click to add or remove holes."
-        : s.addingStitchRun
+        : s.stitch?.addingRun
           ? "Click the edge where the new run starts."
           : "Hover an edge to preview stitching; click to place or select.",
       controls: [
@@ -360,8 +367,8 @@ function buildHint(
         },
         {
           id: "stitch-merge",
-          gesture: s.editingStitchHoles ? "Ctrl+Shift+click" : "Shift+click",
-          action: s.editingStitchHoles
+          gesture: s.stitch?.editingHoles ? "Ctrl+Shift+click" : "Shift+click",
+          action: s.stitch?.editingHoles
             ? "Add or remove holes from the selection"
             : "Toggle lines; Shift-click a free part of the same edge to continue",
         },
@@ -413,6 +420,21 @@ function buildHint(
     action = "Click to place the pivot.";
     add("snap", "Alt", "Bypass snapping");
     add("cancel", "Esc", "Restore previous pivot");
+  } else if (s.alignActive) {
+    action = "Choose a horizontal and/or vertical arrangement.";
+    add("apply", "Enter / Right-click", "Apply alignment");
+    add("cancel", "Esc", "Discard alignment preview");
+  } else if (s.calibration) {
+    if (s.calibration.stage === "review") {
+      action = "Enter the real distance between the two points.";
+      add("apply", "Enter / Right-click", "Scale the image");
+      add("values", "Tab", "Edit known distance");
+      add("cancel", "Esc", "Discard calibration");
+    } else {
+      action = `Click point ${s.calibration.stage === "point1" ? 1 : 2} on the image.`;
+      if (s.calibration.stage === "point2" || s.calibration.confirmed) add("angle", "Shift", "Constrain to 45°");
+      add("cancel", "Esc", s.calibration.confirmed ? "Keep the previous point" : s.calibration.stage === "point2" ? "Pick point 1 again" : "Discard calibration");
+    }
   } else if (s.offsetActive) {
     action = "Enter a signed distance and choose Sharp or Rounded corners.";
     add("apply", "Enter / Right-click", "Create offset outlines");
@@ -447,6 +469,27 @@ function buildHint(
       add("rotation-step", "Ctrl / Shift / Alt", "10° / 5° / free rotation");
     } else if (s.transformTool === "move")
       add("snap", "Alt", "Bypass snapping");
+  } else if (s.mode === "segment-select") {
+    const count = s.segmentSelection?.length ?? 0;
+    action = count
+      ? "Press G to move, E to rotate, S to resize or M to mirror."
+      : "Click a segment between crossings or corners.";
+    add("toggle", "Shift+click", "Add or remove segments");
+    add("add", "Shift+drag", "Add segments in a box");
+    add("crossing", "Ctrl+drag", "Select crossing segments");
+    add("all", "Ctrl/⌘+A", "Select all segments");
+    add("insert", "Alt+click edge", "Add anchor");
+    if (count) {
+      add("move", "G", "Move (detaches)");
+      add("rotate", "E", "Rotate (detaches)");
+      add("scale", "S", "Resize (detaches)");
+      add("mirror", "M", "Mirror (detaches)");
+      add("delete", "Delete / Backspace", "Delete segments");
+      add("separate", "Ctrl/⌘+Shift+D", "Separate into objects");
+      add("duplicate", "Ctrl/⌘+D", "Duplicate");
+      add("measure", "Hold Ctrl", "Show segment lengths");
+    }
+    add("variants", "V / Shift+V", "Switch to object selection");
   } else if (s.mode === "select") {
     if (s.selected.length) action = "Choose Move, Rotate or Resize.";
     add("toggle", "Shift+click", "Add or remove objects from selection");

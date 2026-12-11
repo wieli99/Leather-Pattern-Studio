@@ -1,13 +1,14 @@
+import { displayTemplate } from "../model/variables";
 import { textFamily, measureText } from "../model/text";
 import { flattenContours } from "../model/flattenOutline";
-import { holeAppearance, holeMark } from "../model/stitchLayers";
-import { shapePath } from "./renderer";
+import { holeOutline } from "../model/stitchLayers";
+import { shapePath, traceRoundRect } from "./renderer";
 import { bounds, shapeMatrix } from "../model/geometry";
 import { isClosedShape } from "../model/closedShape";
 import { measurementSegments, measurementGeometry } from "../model/measurement";
 import { indicatorGeometry, isIndicator } from "../model/indicators";
+import { outlineDash } from "../model/outlineStyle";
 import { stitchGeometry } from "../model/stitchGeometry";
-import { stitchMarks } from "../model/stitch";
 import {
   printableSize,
   printStitchGroups,
@@ -109,16 +110,7 @@ export function svgShapePath(shape: Shape): string {
       this.ellipse(x, y, radius, radius, 0, start, end, anticlockwise);
     },
     roundRect(x: number, y: number, w: number, h: number, r: number) {
-      this.moveTo(x + r, y);
-      this.lineTo(x + w - r, y);
-      if (r) this.arc(x + w - r, y + r, r, -Math.PI / 2, 0);
-      this.lineTo(x + w, y + h - r);
-      if (r) this.arc(x + w - r, y + h - r, r, 0, Math.PI / 2);
-      this.lineTo(x + r, y + h);
-      if (r) this.arc(x + r, y + h - r, r, Math.PI / 2, Math.PI);
-      this.lineTo(x, y + r);
-      if (r) this.arc(x + r, y + r, r, Math.PI, Math.PI * 1.5);
-      this.closePath();
+      traceRoundRect(this, x, y, w, h, r);
     },
   };
   shapePath(sink as unknown as Path2D, shape);
@@ -163,15 +155,16 @@ export function printShapeSvg(
     result = `<path d="${lines(g.lines)}" ${style}/><g fill="${color}" fill-opacity="${opacity}">${g.arrowheads.map((p) => `<path d="M${p.map(xy).join(" L")}Z"/>`).join("")}${label(g.label, g.middle, g.angle, g.fontSize)}</g>`;
   } else if (shape.kind === "text") {
     const size = shape.fontSize ?? 5;
+    const shown = displayTemplate(shape.text ?? "", doc.variables);
     result = `<g transform="${matrix}" fill="${color}" fill-opacity="${opacity}">${(
-      shape.text ?? ""
+      shown
     )
       .split("\n")
       .map((line, i) =>
         label(
           line,
           {
-            x: shape.points[0].x + (shape.textAlign === "right" || shape.textAlign === "center" ? (shape.textAlign === "right" ? 1 : .5) * (measureText(shape.text ?? "", size, shape).width - measureText(line, size, shape).width) : 0),
+            x: shape.points[0].x + (shape.textAlign === "right" || shape.textAlign === "center" ? (shape.textAlign === "right" ? 1 : .5) * (measureText(shown, size, shape).width - measureText(line, size, shape).width) : 0),
             y: shape.points[0].y + size * 0.65 + i * size * (shape.lineSpacing ?? 1.2),
           },
           0,
@@ -223,26 +216,17 @@ export function printShapeSvg(
         fill += `<defs><clipPath id="${id}"><path d="${path}" clip-rule="${shape.kind === "compound" ? "evenodd" : "nonzero"}"/></clipPath></defs><path clip-path="url(#${id})" d="${hatch.join(" ")}" ${style}/>`;
       }
     }
-    result = `<g transform="${matrix}">${fill}${shape.stitchOnly ? "" : `<path d="${path}" ${style}/>`}</g>`;
+    const dash = outlineDash(shape),
+      outline = dash.length ? `${style} stroke-dasharray="${dash.map(n).join(" ")}"` : style;
+    result = `<g transform="${matrix}">${fill}${shape.stitchOnly ? "" : `<path d="${path}" ${outline}/>`}</g>`;
   }
-  for (const group of printStitchGroups(doc, layout, sourceId)) {
-    const geometry = stitchGeometry(shape, group),
-      base = stitchMarks[group.settings.style];
-    const scale =
-      group.settings.style === "flat"
-        ? (group.settings.flatLength ?? base.width) / base.width
-        : 1;
-    const w =
-      group.settings.style === "round"
-        ? (group.settings.roundDiameter ?? base.width)
-        : base.width * scale;
-    const h = base.height * scale;
-    result += geometry.holes.map(({ point, angle }, index) => {
-      const appearance = holeAppearance(group,index), mark = holeMark(appearance);
-      const w = mark.width, h = mark.height;
-      return `<g transform="translate(${xy(point)}) rotate(${n(((angle + (group.settings.reversed ? -mark.angle : mark.angle)) * 180) / Math.PI)})" fill="#111111">${appearance.style === "round" ? `<circle r="${w / 2}"/>` : appearance.style === "japanese" ? `<path d="M${-w / 2} 0 L0 ${-h / 2} L${w / 2} 0 L0 ${h / 2}Z"/>` : `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}"/>`}</g>`;
+  for (const group of printStitchGroups(doc, layout, sourceId))
+    result += stitchGeometry(shape, group).holes.map((hole, index) => {
+      const hit = holeOutline(group, index, hole);
+      return hit.kind === "circle"
+        ? `<circle cx="${n(hit.center.x)}" cy="${n(hit.center.y)}" r="${n(hit.radius)}" fill="#111111"/>`
+        : `<path d="M${hit.points.map(xy).join(" L")}Z" fill="#111111"/>`;
     }).join("");
-  }
   return result;
 }
 export function orderedPrintPages(layout: PrintLayout) {

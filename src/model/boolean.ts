@@ -39,7 +39,10 @@ export function booleanOutlines(
             contour[(i + contour.length - 1) % contour.length][3];
           if (Math.hypot(a.x - previous.x, a.y - previous.y) > 1e-7)
             throw Error("Outline must be closed and continuous");
-          path.cubicCurveTo(point(b), point(c), point(d));
+          // End exactly on the start: a rounding gap would add a tiny closing curve
+          // that Paper reports as crossing the first curve.
+          const end = i === contour.length - 1 ? contour[0][0] : d;
+          path.cubicCurveTo(point(b), point(c), point(end));
         }
         path.closePath();
         if (path.getCrossings(path).length)

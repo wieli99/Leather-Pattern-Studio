@@ -131,14 +131,14 @@ test("boolean hints distinguish target picking, operands and keyboard button act
   const target = editorHint({
     ...base,
     booleanOperation: "union",
-    booleanPicker: "target",
+    boolean: { picker: "target" },
   });
   expect(target.action).toContain("original objects");
   expect(target.controls.some((c) => c.id === "apply")).toBe(false);
   const operands = editorHint({
     ...base,
     booleanOperation: "subtract",
-    booleanPicker: "cutters",
+    boolean: { picker: "cutters" },
   });
   expect(operands.action).toContain("add or remove");
   expect(operands.controls).toContainEqual({
@@ -217,15 +217,19 @@ const helpContexts: Partial<HintState>[] = [
   { transformTool: "corner" },
   { transformTool: "move", placingPivot:true },
   { transformTool: "move", objectPicker:true },
-  { booleanOperation:"subtract",booleanPicker:"target" },
+  { booleanOperation: "subtract", boolean: { picker: "target" } },
   { offsetActive: true },
+  { alignActive: true },
+  { calibration: { stage: "point1" } },
+  { calibration: { stage: "point2" } },
+  { calibration: { stage: "review" } },
   { array: { kind: "radial" }, arrayStage: "center" },
   { pathCopy: { picker: null } },
-  { booleanOperation: "subtract", booleanPicker: "cutters" },
-  { stitchMode: true, stitchTool: null },
-  { stitchMode: true, stitchTool: "link" },
-  { stitchMode: true, stitchTool: "continue" },
-  { stitchMode: true, stitchTransferPlacement: { phase: "hover" } },
+  { booleanOperation: "subtract", boolean: { picker: "cutters" } },
+  { stitchMode: true, stitch: { tool: null } },
+  { stitchMode: true, stitch: { tool: "link" } },
+  { stitchMode: true, stitch: { tool: "continue" } },
+  { stitchMode: true, stitch: { transferPlacement: { phase: "hover" } } },
 ];
 test.each(helpContexts)(
   "canvas contexts have one shared navigation footer: %j",
@@ -235,7 +239,7 @@ test.each(helpContexts)(
     for (const id of ["pan", "zoom", "fit"])
       expect(hint.controls.filter((c) => c.id === id)).toHaveLength(1);
     expect(hint.controls.filter((c) => c.id === "scroll")).toHaveLength(
-      context.stitchTransferPlacement ? 0 : 1,
+      context.stitch?.transferPlacement ? 0 : 1,
     );
     expect(new Set(hint.controls.map((c) => c.id)).size).toBe(
       hint.controls.length,
@@ -288,4 +292,35 @@ test("field help replaces canvas controls and describes array Enter and Escape p
       true,
     ).controls.find((c) => c.id === "confirm")?.action,
   ).toBe("Confirm value");
+});
+test("segment selection explains selecting and editing segments", () => {
+  const idle = editorHint({ ...base, mode: "segment-select" });
+  expect(idle.action).toBe("Click a segment between crossings or corners.");
+  expect(idle.controls.some((row) => row.id === "delete")).toBe(false);
+  const chosen = editorHint({ ...base, mode: "segment-select", segmentSelection: [{}] });
+  expect(chosen.action).toBe("Press G to move, E to rotate, S to resize or M to mirror.");
+  expect(chosen.controls).toEqual(
+    expect.arrayContaining([
+      { id: "move", gesture: "G", action: "Move (detaches)" },
+      { id: "rotate", gesture: "E", action: "Rotate (detaches)" },
+      { id: "scale", gesture: "S", action: "Resize (detaches)" },
+      { id: "mirror", gesture: "M", action: "Mirror (detaches)" },
+      { id: "insert", gesture: "Alt+click edge", action: "Add anchor" },
+      { id: "delete", gesture: "Delete / Backspace", action: "Delete segments" },
+      { id: "separate", gesture: "Ctrl/⌘+Shift+D", action: "Separate into objects" },
+      { id: "variants", gesture: "V / Shift+V", action: "Switch to object selection" },
+    ]),
+  );
+  expect(chosen.controls.filter((row) => row.id === "cancel")).toHaveLength(1);
+});
+
+test("calibration hints follow the picking stage", () => {
+  expect(editorHint({ ...base, calibration: { stage: "point1" } }).action).toBe("Click point 1 on the image.");
+  const second = editorHint({ ...base, calibration: { stage: "point2" } });
+  expect(second.controls.find((c) => c.id === "cancel")?.action).toBe("Pick point 1 again");
+  expect(second.controls.some((c) => c.id === "angle")).toBe(true);
+  const repick = editorHint({ ...base, calibration: { stage: "point1", confirmed: {} } });
+  expect(repick.controls.find((c) => c.id === "cancel")?.action).toBe("Keep the previous point");
+  const review = editorHint({ ...base, calibration: { stage: "review" } });
+  expect(review.controls.map((c) => c.id)).toEqual(expect.arrayContaining(["apply", "fields", "cancel"]));
 });

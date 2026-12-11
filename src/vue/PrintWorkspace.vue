@@ -1,15 +1,24 @@
 <script setup lang="ts">
+import VisibilityIcon from "./VisibilityIcon.vue";
+import LockIcon from "./LockIcon.vue";
+import { createId } from "../model/id";
+import { pinchView, pointerScaleFor, TouchGestureRouter } from "../editor/touchGestures";
 import { reconcilePrintTargets } from "../model/printLayout";
 import ToolObjectPicker from "./ToolObjectPicker.vue";
+import ToolPopover from "./ToolPopover.vue";
 import { objectSelection } from "../model/objectSelection";
 import PivotSelector from "./PivotSelector.vue";
+import ToolIcon from "./ToolIcon.vue";
+import TransformFields from "./TransformFields.vue";
+import AlignFields from "./AlignFields.vue";
+import { alignAxis, combinedOffsets, gapsFit, requiredUnits, unitBounds, type AlignAction } from "../model/align";
+import type { Bounds } from "../model/geometry";
+import { transformHeading, transformHelp } from "./transformText";
 import { automaticPivot, type PivotMode } from "../model/pivot";
 import ToolRail from "./ToolRail.vue";
 import RailButton from "./RailButton.vue";
-const appVersion = __APP_VERSION__;
 import { Controller } from "../editor/controller";
-import { printDocument, applyPrintDocument } from "../model/printDocument";
-import { parseProject } from "../model/project";
+import { printDocument, applyPrintDocument, parsePrintDocument } from "../model/printDocument";
 import { decodeImageFile } from "../editor/imageImport";
 import ToolButton from "./ToolButton.vue";
 import ModeIcon from "./ModeIcon.vue";
@@ -17,7 +26,11 @@ import Viewport from "./Viewport.vue";
 import Inspector from "./Inspector.vue";
 import ConstructionMeasurements from "./ConstructionMeasurements.vue";
 import { drawAnnotation } from "../editor/annotationRenderer";
-import FitIcon from "./FitIcon.vue";
+import RailHistoryButtons from "./RailHistoryButtons.vue";
+import EdgeTabs from "./EdgeTabs.vue";
+import { closeSidebarForTools } from "./useCompactLayout";
+import SnapToggles from "./SnapToggles.vue";
+import AppFooter from "./AppFooter.vue";
 import {
   drawRotationGizmo,
   drawPivotPoint,
@@ -83,6 +96,7 @@ import {
   findSource,
   importPrintNode,
   unlinkPrintNode,
+  linkedPrintAncestors,
   resolvedPrintItems,
   printDescendants,
   editPrintTree,
@@ -176,7 +190,8 @@ const zoom = ref(2),
   pan = ref({ x: 50, y: 50 }),
   snap = ref(true),
   objectSnap = ref(true),
-  tool = ref<"select" | "move" | "rotate" | "mirror">("select");
+  tool = ref<"select" | "move" | "rotate" | "mirror" | "align">("select");
+closeSidebarForTools(panel, () => tool.value !== "select");
 const views = new Map<
   string,
   { zoom: number; pan: Point; selection: string[] }
@@ -193,10 +208,13 @@ const preview = shallowRef<PrintLayout>(),
 // Its completed documents are validated and committed by the parent Rust worker.
 const drawing: Controller = new Controller({
   request: async (_operation, revision, document) => ({
-    document: document ? parseProject(JSON.stringify(document)) : drawing.document,
+    document: document ? parsePrintDocument(document) : drawing.document,
     revision, canUndo: false, canRedo: false,
   }),
 });
+// Print copies are placements: variables fill text but never link their geometry.
+drawing.linksEnabled = false;
+drawing.frozenParsing = true;
 const drawingState = useEditor(drawing);
 const textViewport = ref<InstanceType<typeof Viewport>>();
 const imagePicker = ref<HTMLInputElement>();
@@ -227,7 +245,7 @@ drawing.commit = async next => {
   const original = layout.value;
   if (!original || busy.value || editor.busy) return false;
   try {
-    next = drawing.normalizeTree(parseProject(JSON.stringify(drawing.normalizeTree(next))));
+    next = drawing.normalizeTree(parsePrintDocument(drawing.normalizeTree(next)));
     const value = applyPrintDocument(original, drawing.document, next);
     await save(value);
     if (error.value || active.value !== original.id) return false;
@@ -379,19 +397,19 @@ function gizmoAt(p: Point) {
   const pivot = worldPixel(selectionPivot()),
     dx = p.x - pivot.x,
     dy = p.y - pivot.y;
-  if (tool.value === "mirror") return;
-  if (tool.value !== "move" && Math.abs(Math.hypot(dx, dy) - 60) < 9)
+  if (tool.value === "mirror" || tool.value === "align") return;
+  if (tool.value !== "move" && Math.abs(Math.hypot(dx, dy) - 60) < 9 * pointerScale)
     return "rotate";
   if (tool.value === "move") {
     const a = gizmoAngle();
     const x = dx * Math.cos(a) + dy * Math.sin(a),
       y = -dx * Math.sin(a) + dy * Math.cos(a);
-    if (Math.hypot(x - 72, y) < 10) return "x";
-    if (Math.hypot(x, y + 72) < 10) return "y";
-    if (Math.hypot(x, y) < 10) return "move";
-    if (hitsTransformShaft({ x, y }, { x: 0, y: 0 }, { x: 72, y: 0 }))
+    if (Math.hypot(x - 72, y) < 10 * pointerScale) return "x";
+    if (Math.hypot(x, y + 72) < 10 * pointerScale) return "y";
+    if (Math.hypot(x, y) < 10 * pointerScale) return "move";
+    if (hitsTransformShaft({ x, y }, { x: 0, y: 0 }, { x: 72, y: 0 }, 1 / pointerScale))
       return "x";
-    if (hitsTransformShaft({ x, y }, { x: 0, y: 0 }, { x: 0, y: -72 }))
+    if (hitsTransformShaft({ x, y }, { x: 0, y: 0 }, { x: 0, y: -72 }, 1 / pointerScale))
       return "y";
   }
 }
@@ -410,6 +428,10 @@ function updateToolSelection(ids: string[]) {
   const previous = preview.value;
   const oldIds = [...selected.value];
   selected.value = ids;
+  if (tool.value === "align") {
+    refreshPrintAlign();
+    return;
+  }
   if (previous) {
     const x=parseLength(moveX.value,original.units) ?? 0, y=parseLength(moveY.value,original.units) ?? 0;
     let candidate=transformPrintNodes(original,ids,x*Math.cos(numericOrientation)-y*Math.sin(numericOrientation),x*Math.sin(numericOrientation)+y*Math.cos(numericOrientation),Number(turn.value)||0,numericPivot);
@@ -437,7 +459,7 @@ function toggleObjects() {
   drag=undefined;
   draw();
 }
-function chooseTool(value: "select" | "move" | "rotate" | "mirror") {
+function chooseTool(value: "select" | "move" | "rotate" | "mirror" | "align") {
   if (busy.value || editor.busy || value !== "select" && !!printSelectionError.value) return;
   cancel();
   drawing.setMode("select");
@@ -451,12 +473,96 @@ function chooseTool(value: "select" | "move" | "rotate" | "mirror") {
   numericOrientation = gizmoAngle();
   if (value === "rotate" || value === "mirror")
     customPivot.value = { ...numericPivot };
+  if (value === "align") {
+    // Align previews only from its own choices, never from the numeric fields.
+    numericBase = undefined;
+    printAlign.value = { x: null, y: null };
+    refreshPrintAlign();
+  }
 }
+/** Align's choices in Print: up to one per axis, previewed from the unchanged layout. */
+const printAlign = ref<{ x: AlignAction | null; y: AlignAction | null }>({ x: null, y: null });
+/** Selected root objects in selection order, each moving as one, with their bounds. */
+function printAlignUnits(l: PrintLayout) {
+  const roots = reorderRoots(printTree(l), movableSelection());
+  const order = (id: string) => {
+    const ids = new Set([id, ...printDescendants(l, [id])]);
+    const index = selected.value.findIndex((s) => ids.has(s));
+    return index < 0 ? Infinity : index;
+  };
+  roots.sort((a, b) => order(a.id) - order(b.id));
+  const items = resolvedPrintItems(editor.document, l);
+  return roots.flatMap((root) => {
+    const ids = new Set(printDescendants(l, [root.id]));
+    // Measured like the pivot: attached stitching does not widen its own piece.
+    const shapes = items
+      .filter((i) => ids.has(i.instance.id))
+      .filter((i) => !i.shape.stitchParentId || !l.instances.some((o) => ids.has(o.id) && o.sourceId === i.shape.stitchParentId))
+      .map((i) => ({ ...i.shape, id: i.instance.id, stitchParentId: undefined }));
+    const box = unitBounds(shapes, l.units);
+    return box ? [{ id: root.id, box }] : [];
+  });
+}
+const printAlignBoxes = computed<Bounds[]>(() => {
+  // Linked print objects resolve against the Model document.
+  void e.value.document;
+  return tool.value === "align" && layout.value ? printAlignUnits(layout.value).map((u) => u.box) : [];
+});
+const printAlignGapsFit = computed(() => ({ x: gapsFit(printAlignBoxes.value, "x"), y: gapsFit(printAlignBoxes.value, "y") }));
+/** Whether the targets and settings support an action; busy state only disables controls. */
+function printAlignSupported(action: AlignAction) {
+  return printAlignBoxes.value.length >= requiredUnits(action, e.value.alignReference, e.value.alignGap) &&
+    (action.kind !== "distribute" || !action.mode.startsWith("gaps") || e.value.alignGap !== null || printAlignGapsFit.value[alignAxis(action)]);
+}
+const printAlignAvailable = (action: AlignAction) => !busy.value && printAlignSupported(action);
+const printAlignChosen = (action: AlignAction) =>
+  JSON.stringify(printAlign.value[alignAxis(action)]) === JSON.stringify(action);
+function togglePrintAlign(action: AlignAction, event: MouseEvent) {
+  const axis = alignAxis(action);
+  printAlign.value = { ...printAlign.value, [axis]: printAlignChosen(action) ? null : action };
+  refreshPrintAlign();
+  if (event.detail > 0) canvas.value?.focus({ preventScroll: true });
+}
+function refreshPrintAlign() {
+  if (tool.value !== "align") return;
+  preview.value = undefined;
+  const l = layout.value;
+  if (l && !printSelectionError.value) {
+    const choice = { ...printAlign.value };
+    // Choices the current targets or settings cannot use are dropped rather than kept hidden.
+    if (choice.x && !printAlignSupported(choice.x)) choice.x = null;
+    if (choice.y && !printAlignSupported(choice.y)) choice.y = null;
+    if (choice.x !== printAlign.value.x || choice.y !== printAlign.value.y) printAlign.value = choice;
+    const actions = [choice.x, choice.y].filter((a): a is AlignAction => !!a);
+    const units = printAlignUnits(l);
+    const offsets = combinedOffsets(units.map((u) => u.box), actions, e.value.alignReference, e.value.alignGap);
+    let next = l;
+    units.forEach((unit, index) => {
+      const { x, y } = offsets[index];
+      if (Math.abs(x) > 1e-9 || Math.abs(y) > 1e-9) next = transformPrintNodes(next, [unit.id], x, y, 0);
+    });
+    if (next !== l) preview.value = next;
+  }
+  draw();
+}
+watch([() => e.value.alignReference, () => e.value.alignGap], refreshPrintAlign);
 const renameId = ref(""),
   renameValue = ref("");
 const moveX = ref("0"),
   moveY = ref("0"),
   turn = ref("0");
+const railToolKeys = { select: "V", move: "G", rotate: "E", mirror: "M", align: "L" } as const;
+const printToolHeading = (value: "move" | "rotate" | "mirror" | "align") =>
+  value === "align" ? "Align and distribute" : transformHeading[value];
+function railToolLabel(value: keyof typeof railToolKeys) {
+  return `${value === "select" ? "Select" : printToolHeading(value)} (${railToolKeys[value]})`;
+}
+function commitTransformField(field: "x" | "y" | "angle" | "sx" | "sy", value: number) {
+  error.value = "";
+  if (field === "angle") turn.value = String(value);
+  else if (field === "x" && layout.value) moveX.value = editableLength(value, layout.value.units);
+  else if (field === "y" && layout.value) moveY.value = editableLength(value, layout.value.units);
+}
 let numericBase: PrintLayout | undefined,
   numericPivot: Point = { x: 0, y: 0 },
   numericOrientation = 0,
@@ -747,36 +853,56 @@ async function create() {
       });
       if (error.value) return;
     } else {
-      const id = crypto.randomUUID(),
+      const id = createId(),
         base = format.value;
       let label = name.value.trim() || base;
       let count = 2;
       while (layouts.value.some((l) => l.name === label))
         label = `${base} ${count++}`;
-      const value: PrintLayout = {
-        id,
-        name: label,
-        width: w,
-        height: h,
-        margin: m,
-        units: units.value,
-        pages: [{ column: 0, row: 0 }],
-        instances: [],
-        tree: [],
-      };
-      if (
-        !(await editor.commit({
-          ...editor.document,
-          printLayouts: [...layouts.value, value],
-        }))
-      )
-        return;
-      await switchTab(id);
+      if (!(await addLayout(id, label, w, h, m, units.value))) return;
     }
     creating.value = false;
   } catch (reason) {
     error.value = String(reason);
   }
+}
+async function addLayout(
+  id: string,
+  name: string,
+  width: number,
+  height: number,
+  margin: number,
+  units: UnitMode,
+) {
+  const value: PrintLayout = {
+    id,
+    name,
+    width,
+    height,
+    margin,
+    units,
+    pages: [{ column: 0, row: 0 }],
+    instances: [],
+    tree: [],
+  };
+  if (
+    !(await editor.commit({
+      ...editor.document,
+      printLayouts: [...layouts.value, value],
+    }))
+  )
+    return false;
+  await switchTab(id);
+  return true;
+}
+// Projects without print layouts offer an A4 tab, created on first use, so
+// the print workspace is discoverable without adding unused layouts to files.
+const defaultTab = computed(() => layouts.value.length === 0);
+async function openDefaultLayout() {
+  if (!defaultTab.value || busy.value || editor.busy || !e.value.ready) return;
+  error.value = "";
+  const [width, height] = paperFormats.A4;
+  await addLayout(createId(), "A4", width, height, 10, editor.units);
 }
 async function deleteLayout(id = active.value) {
   const l = layouts.value.find((l) => l.id === id);
@@ -929,8 +1055,10 @@ async function tabKey(event: KeyboardEvent) {
         ? tabs.length - 1
         : (current + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) %
           tabs.length;
-  await switchTab(index === 0 ? "" : layouts.value[index - 1].id);
-  tabs[index].focus();
+  if (index === 0) await switchTab("");
+  else if (defaultTab.value) await openDefaultLayout();
+  else await switchTab(layouts.value[index - 1].id);
+  tabs[index]?.focus();
 }
 function toggleCollapse(id: string) {
   const next = new Set(collapsed.value);
@@ -1155,9 +1283,9 @@ async function sourceUp(event: PointerEvent) {
   }
 }
 function nodeName(node: PrintNode) {
-  if (node.kind === "group") return node.name;
+  if (node.kind === "group") return editor.displayName(node.name);
   const item = layout.value?.instances.find((i) => i.id === node.id);
-  return (
+  return editor.displayName(
     item?.name ??
     item?.snapshot?.shape.name ??
     editor.document.shapes.find((s) => s.id === item?.sourceId)?.name ??
@@ -1171,7 +1299,9 @@ function isUnlinked(node: PrintNode) {
 function unlinkHint(node: PrintNode) {
   return isUnlinked(node)
     ? "Unlinked. Cannot be re-linked; use Undo to restore the link."
-    : "Unlink from Model. Use Undo to restore the link.";
+    : layout.value && linkedPrintAncestors(printTree(layout.value), [node.id]).size
+      ? "Unlink from Model. Its imported folder stops following Model membership; other members stay linked individually. Use Undo to restore the link."
+      : "Unlink from Model. Use Undo to restore the link.";
 }
 function unlink(node: PrintNode) {
   if (!canManageObjects.value || !layout.value || isUnlinked(node)) return;
@@ -1251,7 +1381,7 @@ function duplicate() {
     instances = [...l.instances],
     newIds: string[] = [];
   function copy(node: PrintNode): PrintNode {
-    const id = crypto.randomUUID();
+    const id = createId();
     if (node.kind === "instance") {
       const old = l!.instances.find((i) => i.id === node.id)!;
       instances.push({ ...old, id, x: old.x + 10, y: old.y + 10 });
@@ -1283,7 +1413,7 @@ function newGroup() {
   const l = layout.value;
   if (!l) return;
   const ids = new Set(movableSelection());
-  const id = crypto.randomUUID();
+  const id = createId();
   let grouped = false;
   function group(nodes: PrintNode[]): PrintNode[] {
     const chosen = nodes.filter((n) => ids.has(n.id));
@@ -1317,7 +1447,8 @@ function applyTransform() {
   flushMove();
   const next = preview.value;
   if (!next) {
-    cancel();
+    // As in Model, Align stays open until a choice moves something.
+    if (tool.value !== "align") cancel();
     return;
   }
   if (error.value) return;
@@ -2018,7 +2149,8 @@ async function paintFrame() {
       selected.value.length &&
       movableSelection().length &&
       !choosingObjects.value &&
-      tool.value !== "mirror"
+      tool.value !== "mirror" &&
+      tool.value !== "align"
     ) {
       const p = worldPixel(selectionPivot());
       ctx.save();
@@ -2172,7 +2304,7 @@ function mirrorTarget(
         candidates.push({ line, distance: distanceToSegment(p, ...line) });
     }
   }
-  if (Math.hypot(p.x - pivot.x, p.y - pivot.y) > 8 / zoom.value) {
+  if (Math.hypot(p.x - pivot.x, p.y - pivot.y) > pick(8)) {
     for (const offset of [0, Math.PI / 2, Math.PI / 4, -Math.PI / 4]) {
       const dx = Math.cos(angle + offset),
         dy = Math.sin(angle + offset);
@@ -2191,7 +2323,7 @@ function mirrorTarget(
     }
   }
   const best = candidates
-    .filter((c) => c.distance <= 8 / zoom.value)
+    .filter((c) => c.distance <= pick(8))
     .sort((a, b) => a.distance - b.distance)[0];
   hoverMirrorOffset = best?.offset;
   return best?.line;
@@ -2223,7 +2355,7 @@ function contextMenu(event: MouseEvent) {
     .find(
       (i) =>
         !i.hidden &&
-        (hitTest(i.shape, world, 5 / zoom.value, l.units) ||
+        (hitTest(i.shape, world, pick(5), l.units) ||
           contains(i.shape, world)),
     );
   if (!hit || hit.locked) return;
@@ -2249,7 +2381,7 @@ function pageCenterSnap(
   if (!shapes.length) return { dx, dy };
   const b = bounds(shapes, base.units),
     size = printableSize(base),
-    tolerance = 8 / zoom.value;
+    tolerance = pick(8);
   const center = { x: b.x + b.width / 2 + dx, y: b.y + b.height / 2 + dy };
   const page = base.pages
     .map((p) => ({
@@ -2295,20 +2427,78 @@ function pageCenterSnap(
     };
   return { dx, dy };
 }
+/** Enlarges screen-space hit areas for the current pointer: 1 for mouse and pen, larger for touch. */
+let pointerScale = 1;
+/** A hit or snap tolerance of `pixels` screen pixels in layout units for the current pointer. */
+function pick(pixels: number) {
+  return (pixels * pointerScale) / zoom.value;
+}
+// One finger edits as the mouse does; two fingers pan and pinch-zoom the sheet.
+const touch = new TouchGestureRouter<PointerEvent>({
+  begin: (event) => downNow(event),
+  cancel: interruptPointer,
+  panZoom(center, factor, delta) {
+    const view = pinchView({ zoom: zoom.value, pan: pan.value }, center, factor, delta, { min: 0.1, max: 20 });
+    zoom.value = view.zoom;
+    pan.value = view.pan;
+    void draw();
+  },
+});
+let pointerType = "mouse";
+/** The selection before the current press, restored if a pinch takes over that press. */
+let selectionBeforePress: string[] | undefined;
+/**
+ * Drops an in-progress canvas drag when a second finger starts navigating; the tool stays open and
+ * the selection returns to what it was before the finger landed.
+ */
+function interruptPointer() {
+  if (selectionBeforePress) selected.value = selectionBeforePress;
+  selectionBeforePress = undefined;
+  if (moveFrame) cancelAnimationFrame(moveFrame);
+  moveFrame = 0;
+  pendingMove = undefined;
+  drawing.pauseGesture();
+  rotationReadout.value = undefined;
+  snapOverlay.value = { guides: [] };
+  if (pageGesture) selectedPages.value = pageGesture.selection;
+  pageGesture = undefined;
+  pageDragState.value = undefined;
+  pageDestination.value = undefined;
+  if (drag) preview.value = undefined;
+  drag = undefined;
+  marqueePixel = undefined;
+  void draw();
+}
+function setPointerType(type: string) {
+  pointerType = type;
+  pointerScale = pointerScaleFor(type);
+  drawing.setPointerType(type);
+}
 function down(event: PointerEvent) {
+  setPointerType(event.pointerType);
+  // A touch begins after this event; prevent it now so the browser's follow-up mousedown cannot
+  // take focus back from the text editor that the tap opens.
+  if (event.pointerType === "touch" && drawing.mode === "text") event.preventDefault();
+  if (!touch.down(event, pixel(event))) downNow(event);
+}
+function downNow(event: PointerEvent) {
   if (busy.value || editor.busy) return;
+  selectionBeforePress = [...selected.value];
   if (event.button !== 0 && event.button !== 1) return;
   canvas.value!.focus();
-  canvas.value!.setPointerCapture(event.pointerId);
+  // A deferred touch can begin from its pointerup, after the pointer is no longer active.
+  try { canvas.value!.setPointerCapture(event.pointerId); } catch { /* already released */ }
   const p = pixel(event),
     world = worldFromPixel(p),
     l = preview.value ?? layout.value!;
   if (choosingObjects.value && event.button === 0 && !editor.space) {
-    const hit = [...resolvedPrintItems(editor.document,layout.value!)].reverse().find(item => !item.hidden && !item.locked && (hitTest(item.shape,world,5/zoom.value,layout.value!.units) || contains(item.shape.kind === "text" ? {...item.shape,kind:"rectangle",radius:0} : item.shape,world)));
+    const hit = [...resolvedPrintItems(editor.document,layout.value!)].reverse().find(item => !item.hidden && !item.locked && (hitTest(item.shape,world,pick(5),layout.value!.units) || contains(item.shape.kind === "text" ? {...item.shape,kind:"rectangle",radius:0} : item.shape,world)));
     updateToolSelection(objectSelection(selected.value,hit?.instance.id,event.shiftKey));
     if (!hit) drag={pixel:p,world,original:layout.value!,ids:[],pan:{...pan.value},rotate:false,marquee:true,pivot:selectionPivot(),numericStart:{x:0,y:0,angle:0}};
     return;
   }
+  // Align arranges only through its panel; the canvas still pans.
+  if (tool.value === "align" && event.button === 0 && !editor.space) return;
   if (drawing.mode !== "select" && event.button === 0 && !editor.space) {
     if (!isPrintablePixel(p, l)) return;
     syncDrawingView();
@@ -2316,6 +2506,8 @@ function down(event: PointerEvent) {
       event.preventDefault();
       if (editPrintText(event)) return;
     }
+    // A finger has no hover before it lands; move there first so snapping starts at it.
+    if (event.pointerType === "touch") drawing.pointerMove(p, event.altKey, event.ctrlKey, event.shiftKey);
     drawing.pointerDown(p, event.button, event.shiftKey, event.altKey, event.ctrlKey);
     return;
   }
@@ -2330,7 +2522,7 @@ function down(event: PointerEvent) {
             .flatMap(snapCandidates)
             .map((c) => c.point)
             .filter(
-              (q) => Math.hypot(q.x - world.x, q.y - world.y) <= 8 / zoom.value,
+              (q) => Math.hypot(q.x - world.x, q.y - world.y) <= pick(8),
             )
             .sort(
               (a, b) =>
@@ -2339,7 +2531,7 @@ function down(event: PointerEvent) {
             )
         : [];
       const aligned = objectSnap.value
-        ? smartSnap(world, shapes, 8 / zoom.value)
+        ? smartSnap(world, shapes, pick(8))
         : { point: world, guides: [] };
       pivot =
         candidates[0] ??
@@ -2401,7 +2593,7 @@ function down(event: PointerEvent) {
         isPrintablePixel(p, l) &&
         !i.hidden &&
         !i.locked &&
-        (hitTest(i.shape, world, 5 / zoom.value, l.units) ||
+        (hitTest(i.shape, world, pick(5), l.units) ||
           contains(
             i.shape.kind === "text"
               ? { ...i.shape, kind: "rectangle", radius: 0 }
@@ -2412,7 +2604,7 @@ function down(event: PointerEvent) {
   const front = resolvedPrintItems(editor.document, l).some(
     (i) =>
       !i.hidden &&
-      (hitTest(i.shape, world, 5 / zoom.value, l.units) ||
+      (hitTest(i.shape, world, pick(5), l.units) ||
         contains(
           i.shape.kind === "text"
             ? { ...i.shape, kind: "rectangle", radius: 0 }
@@ -2495,6 +2687,8 @@ function flushMove() {
   if (event) moveNow(event);
 }
 function move(event: PointerEvent) {
+  setPointerType(event.pointerType);
+  if (touch.move(event, pixel(event))) return;
   clipboardPixel = pixel(event);
   pendingMove = event;
   if (!moveFrame) moveFrame = requestAnimationFrame(flushMove);
@@ -2620,7 +2814,7 @@ function moveNow(event: PointerEvent) {
           grid: snap.value,
           objects: objectSnap.value,
           gridSize: editor.gridSize,
-          tolerance: 8 / zoom.value,
+          tolerance: pick(8),
           anchor: drag.snapAnchor,
         },
       );
@@ -2815,7 +3009,7 @@ function printClipboard(event: ClipboardEvent) {
     sourcePointer ||
     event.defaultPrevented ||
     target.closest?.("input,textarea,select,[contenteditable=true]") ||
-    document.querySelector("[role=dialog]")
+    document.querySelector("[role=dialog]:not([data-nonblocking])")
   )
     return;
   syncDrawing();
@@ -2842,7 +3036,7 @@ function keyboard(event: KeyboardEvent) {
     !layout.value ||
     event.defaultPrevented ||
     event.isComposing ||
-    document.querySelector("[role=dialog]")
+    document.querySelector("[role=dialog]:not([data-nonblocking])")
   )
     return;
   const target = event.target as HTMLElement;
@@ -2862,6 +3056,18 @@ function keyboard(event: KeyboardEvent) {
     return;
   }
   if (!target.closest(".print-workspace")) return;
+  if (key === "tab" && !event.shiftKey && !mod && !event.altKey && target === canvas.value) {
+    const field = target.parentElement?.querySelector<HTMLInputElement>(
+      tool.value !== "select"
+        ? ".print-transform .transform-inputs input, .print-transform .tool-field input:not([type=checkbox])"
+        : ".construction-measurements input",
+    );
+    if (field) {
+      event.preventDefault();
+      field.focus({ preventScroll: true });
+    }
+    return;
+  }
   if (drawing.mode === "measurement" && !mod && (key === "arrowup" || key === "arrowdown")) {
     event.preventDefault();
     drawing.adjustConstructionCount(key === "arrowup" ? 1 : -1);
@@ -2945,8 +3151,10 @@ function keyboard(event: KeyboardEvent) {
   if (!mod && !event.shiftKey && key === "g") chooseTool("move");
   if (!mod && !event.shiftKey && key === "e") chooseTool("rotate");
   if (!mod && !event.shiftKey && key === "m") chooseTool("mirror");
+  if (!mod && !event.shiftKey && key === "l") chooseTool("align");
   if (!mod && !event.shiftKey && key === "v") {
-    if (tool.value !== "select") beginPivotPlacement();
+    // Align has no pivot, so V returns to the Select tool as it does from Select.
+    if (tool.value !== "select" && tool.value !== "align") beginPivotPlacement();
     else chooseTool("select");
   }
   if (["arrowleft", "arrowright", "arrowup", "arrowdown"].includes(key)) {
@@ -2999,7 +3207,10 @@ watch(canvas, (el) => {
     void draw();
   }
 });
+const stopTouchReset = touch.resetOnFocusLoss();
 onUnmounted(() => {
+  stopTouchReset();
+  touch.reset();
   stopDrawing();
   tabEnd();
   printDrag.cancel();
@@ -3044,6 +3255,17 @@ defineExpose({
       @click="switchTab('')"
     >
       Model
+    </button>
+    <button
+      v-if="defaultTab"
+      key="default"
+      role="tab"
+      aria-selected="false"
+      title="Create an A4 print layout"
+      :disabled="!e.ready || busy"
+      @click="openDefaultLayout"
+    >
+      A4
     </button>
     <template v-for="entry in tabEntries" :key="entry.key">
       <ReorderSlot
@@ -3193,41 +3415,19 @@ defineExpose({
   <section v-if="layout" class="print-workspace" aria-label="Print workspace">
     <ToolRail v-if="left" aria-label="Print tools">
       <RailButton
-        v-for="value in ['select', 'move', 'rotate', 'mirror'] as const"
+        v-for="value in ['select', 'move', 'rotate', 'mirror', 'align'] as const"
         :key="value"
-        :shortcut="({ select: 'V', move: 'G', rotate: 'E', mirror: 'M' })[value]"
-        :aria-keyshortcuts="({ select: 'v', move: 'g', rotate: 'e', mirror: 'm' })[value]"
+        :shortcut="railToolKeys[value]"
+        :aria-keyshortcuts="railToolKeys[value].toLowerCase()"
         :aria-pressed="drawingState.mode === 'select' && tool === value"
-        :title="
-          value === 'select'
-            ? 'Select (V)'
-            : value === 'move'
-              ? 'Move (G)'
-              : value === 'rotate'
-                ? 'Rotate (E)'
-                : 'Mirror (M)'
-        "
-        :aria-label="
-          value === 'select'
-            ? 'Select (V)'
-            : value === 'move'
-              ? 'Move (G)'
-              : value === 'rotate'
-                ? 'Rotate (E)'
-                : 'Mirror (M)'
-        "
+        :title="railToolLabel(value)"
+        :aria-label="railToolLabel(value)"
         :disabled="value !== 'select' && !!printSelectionError"
         @click="chooseTool(value)"
       >
         <span class="tool-icon">
           <ModeIcon v-if="value === 'select'" mode="select" />
-          <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-            <path :d="value === 'move'
-              ? 'M3 12H21M12 3V21M3 12L7 8M3 12L7 16M21 12L17 8M21 12L17 16M12 3L8 7M12 3L16 7M12 21L8 17M12 21L16 17'
-              : value === 'rotate'
-                ? 'M19 8A8 8 0 1 0 20 16M19 3V9H13'
-                : 'M12 2V22M9 5L3 19H9ZM15 5L21 19H15Z'" />
-          </svg>
+          <ToolIcon v-else :id="value" :size="24" />
         </span>
       </RailButton>
       <div class="rail-divider" role="separator" />
@@ -3237,65 +3437,15 @@ defineExpose({
       <RailButton aria-label="Import image" title="Import image" :disabled="!e.ready || busy" @click="imagePicker?.click()"><span class="tool-icon"><ModeIcon mode="image" /></span></RailButton>
       <input ref="imagePicker" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg" hidden @change="importLocalImage" />
       <div class="rail-divider" role="separator" />
-      <RailButton
-        title="Undo (Ctrl/⌘+Z)"
-        aria-label="Undo"
-        :disabled="!e.canUndo || busy"
-        @click="
-          cancel();
-          editor.transact('undo');
-        "
-      >
-        ↶
-      </RailButton>
-      <RailButton
-        title="Redo (Ctrl/⌘+Shift+Z)"
-        aria-label="Redo"
-        :disabled="!e.canRedo || busy"
-        @click="
-          cancel();
-          editor.transact('redo');
-        "
-      >
-        ↷
-      </RailButton>
-      <RailButton title="Fit (Ctrl/⌘+Shift+F)" aria-label="Fit" @click="fit">
-        <span class="tool-icon"><FitIcon /></span>
-      </RailButton>
+      <RailHistoryButtons :busy="busy" :before-history="cancel" :fit="fit" />
     </ToolRail>
     <div class="print-canvas">
-      <button
-        class="edge-tab edge-left"
-        :aria-label="left ? 'Hide tools' : 'Show tools'"
-        :aria-expanded="left"
-        @click="left = !left"
-      >
-        {{ left ? "‹" : "›" }}
-      </button>
-      <button
-        class="edge-tab edge-right"
-        :aria-label="panel ? 'Hide inspector' : 'Show inspector'"
-        :aria-expanded="panel"
-        @click="drawing.finishProperty(); panel = !panel"
-      >
-        {{ panel ? "›" : "‹" }}
-      </button>
-      <button
-        class="edge-tab edge-bottom"
-        :class="{ 'above-status': bottom }"
-        :aria-label="bottom ? 'Hide status bar' : 'Show status bar'"
-        :aria-expanded="bottom"
-        @click="bottom = !bottom"
-      >
-        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-          <path
-            :d="bottom ? 'M3 4L6 7L9 4' : 'M3 8L6 5L9 8'"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-          />
-        </svg>
-      </button>
+      <EdgeTabs
+        v-model:left="left"
+        v-model:panel="panel"
+        v-model:bottom="bottom"
+        :before-panel-toggle="() => drawing.finishProperty()"
+      />
       <canvas ref="previewCanvas" class="drawing-preview" aria-hidden="true" />
       <Viewport ref="textViewport" :controller="drawing" text-only />
       <ConstructionMeasurements :controller="drawing" />
@@ -3317,12 +3467,13 @@ defineExpose({
               : 'not-allowed'
             : printCursor,
         }"
-        @dblclick="editPrintText"
+        @dblclick="pointerType !== 'touch' && editPrintText($event)"
+        @click="pointerType === 'touch' && touch.tapCount === 2 && editPrintText($event)"
         @pointerdown="down"
         @pointermove="move"
-        @pointerup="up"
-        @pointercancel="!sourceImport && cancel()"
-        @lostpointercapture="(drag || pageGesture) && cancel()"
+        @pointerup="!touch.up($event, pixel($event)) && up($event)"
+        @pointercancel="!touch.cancel($event) && !sourceImport && cancel()"
+        @lostpointercapture="!touch.navigating && (drag || pageGesture) && cancel()"
         @wheel.prevent="wheel"
         @contextmenu.prevent="contextMenu"
       />
@@ -3353,79 +3504,52 @@ defineExpose({
           ×
         </button>
       </template>
-      <div
+      <ToolPopover
         v-if="tool !== 'select'"
-        class="print-transform transform-options"
-        @keydown.enter.prevent="applyTransform"
-        @keydown.esc.stop.prevent="cancelPivotPlacement() || cancel()"
+        tag="div"
+        class="print-transform"
+        :heading="printToolHeading(tool)"
+        :apply-disabled="choosingObjects || !selected.length || busy || !!error || !preview"
+        :apply="applyTransform"
+        :cancel="cancel"
+        :back="cancelPivotPlacement"
+        :refocus="() => canvas?.focus({ preventScroll: true })"
       >
-        <strong>{{
-          tool === "move" ? "Move" : tool === "rotate" ? "Rotate" : "Mirror"
-        }}</strong>
         <ToolObjectPicker :count="toolObjectCount" :choosing="choosingObjects" :error="choosingObjects ? printSelectionError : undefined" @toggle="toggleObjects" /><hr>
-        <p v-if="error" role="alert">{{ error }}</p>
-        <small>{{
-          tool === "move"
-            ? "Drag the gizmo or enter X/Y distances to move the selection."
-            : tool === "rotate"
-              ? "Drag the rotation ring or enter an angle to rotate the selection."
-              : "Click an axis or straight outline edge on the canvas to mirror."
-        }}</small>
-        <div class="transform-inputs">
-          <label v-if="tool === 'move'"
-            >Move X
-            <LengthInput
-              fixed
-              :units="layout.units"
-              :value="parseLength(moveX, layout.units) ?? 0"
-              aria-label="Print move X"
-              @commit="error = ''; moveX = editableLength($event, layout.units)"
-              @invalid="error = 'Enter a valid distance'" /></label
-          ><label v-if="tool === 'move'"
-            >Move Y
-            <LengthInput
-              fixed
-              :units="layout.units"
-              :value="parseLength(moveY, layout.units) ?? 0"
-              aria-label="Print move Y"
-              @commit="error = ''; moveY = editableLength($event, layout.units)"
-              @invalid="error = 'Enter a valid distance'" /></label
-          ><label v-if="tool === 'rotate'"
-            >Rotate °
-            <LengthInput scalar :step="1" :value="Number(turn)" aria-label="Print rotation" @commit="error = ''; turn = String($event)" @invalid="error = 'Enter a finite rotation'" /></label>
-        </div>
-        <label
-          >Axes<select v-model="axes">
-            <option value="local">Local</option>
-            <option value="world">World</option>
-          </select></label
-        >
+        <template v-if="tool === 'align'">
+          <AlignFields
+            :reference="e.alignReference"
+            :gap="e.alignGap"
+            :units="layout.units"
+            :unit-symbol="layout.units === 'mm' ? 'mm' : 'in'"
+            :chosen="printAlignChosen"
+            :available="printAlignAvailable"
+            :gaps-fit="printAlignGapsFit"
+            :disabled="choosingObjects"
+            @toggle="togglePrintAlign"
+            @reference="editor.setAlignReference($event)"
+            @gap="editor.setAlignGap($event)"
+          />
+          <small v-if="(printAlign.x || printAlign.y) && !preview && !choosingObjects" role="status">Already arranged this way.</small>
+        </template>
+        <template v-else>
+        <small>{{ transformHelp[tool] }}</small>
+        <TransformFields
+          :tool="tool === 'mirror' ? null : tool"
+          :values="{ x: parseLength(moveX, layout.units) ?? 0, y: parseLength(moveY, layout.units) ?? 0, angle: Number(turn), sx: 1, sy: 1 }"
+          :unit-symbol="layout.units === 'mm' ? 'mm' : 'in'"
+          :units="layout.units"
+          :aria-labels="{ x: 'Print move X', y: 'Print move Y', angle: 'Print rotation' }"
+
+          :orientation="axes"
+          @commit="commitTransformField"
+          @invalid="(field) => error = field === 'angle' ? 'Enter a finite rotation' : 'Enter a valid distance'"
+          @orientation="axes = $event"
+        />
         <PivotSelector :disabled="choosingObjects" :mode="pivotMode" :placing="placingPivot" @change="setPivotMode" @cancel="cancelPivotPlacement" />
-        <div class="actions tool-popup-footer">
-          <button
-            :disabled="choosingObjects || !selected.length || busy || !!error || !preview"
-            @click="applyTransform"
-          >
-            Apply</button
-          ><button @click="cancel">Cancel</button>
-        </div>
-      </div>
-      <div v-if="bottom" class="print-status">
-        <span
-          >{{ formatLength(layout.width, layout.units) }} ×
-          {{ formatLength(layout.height, layout.units) }}
-          {{ layout.units === "mm" ? "mm" : "in" }} ·
-          {{ layout.pages.length }} pages</span
-        >
-        <div class="center-settings">
-          <label><input type="checkbox" v-model="snap" />Grid snap</label
-          ><label
-            ><input type="checkbox" v-model="objectSnap" />Object snap</label
-          >
-        </div>
-        <span style="margin-left: auto">{{ Math.round(zoom * 100) }}%</span>
-        <span class="app-version" title="Application version">v{{ appVersion }}</span>
-      </div>
+        </template>
+        <p v-if="error" role="alert">{{ error }}</p>
+      </ToolPopover>
     </div>
     <aside v-if="panel" aria-label="Print objects and settings">
       <p v-if="!creating && !error && tool === 'select' && drawingState.message !== 'Ready'" role="status">{{ drawingState.message }}</p>
@@ -3463,12 +3587,12 @@ defineExpose({
               @click="!suppressSourceClick && selectSource(row.node.id, $event)"
             >
               {{
-                row.node.kind === "group"
+                editor.displayName(row.node.kind === "group"
                   ? row.node.name
-                  : e.document.shapes.find((s) => s.id === row.node.id)?.name
+                  : e.document.shapes.find((s) => s.id === row.node.id)?.name ?? "")
               }}</button
             ><button
-              :aria-label="`Import ${row.node.kind === 'group' ? row.node.name : e.document.shapes.find((s) => s.id === row.node.id)?.name}`"
+              :aria-label="`Import ${editor.displayName(row.node.kind === 'group' ? row.node.name : e.document.shapes.find((s) => s.id === row.node.id)?.name ?? '')}`"
               :disabled="busy"
               @click="importSource(row.node.id)"
             >
@@ -3577,49 +3701,13 @@ defineExpose({
                 :disabled="!canManageObjects"
                 @click="editState(row.node.id, 'hidden')"
               >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="16"
-                  height="16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  aria-hidden="true"
-                >
-                  <path d="M2 12Q12 0 22 12Q12 24 2 12Z" />
-                  <circle cx="12" cy="12" r="3" />
-                  <path v-if="row.hidden" d="M3 3L21 21" />
-                </svg></button
+                <VisibilityIcon :hidden="!!row.hidden" /></button
               ><button
                 :aria-label="`${row.locked ? 'Unlock' : 'Lock'} print ${nodeName(row.node)}`"
                 :disabled="!canManageObjects"
                 @click="editState(row.node.id, 'locked')"
               >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="16"
-                  height="16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  aria-hidden="true"
-                >
-                  <rect
-                    x="5"
-                    y="10"
-                    width="14"
-                    height="11"
-                    rx="2"
-                    :fill="row.locked ? 'currentColor' : 'none'"
-                  />
-                  <path
-                    :d="
-                      row.locked
-                        ? 'M8 10V6a4 4 0 018 0v4'
-                        : 'M8 10V6a4 4 0 018 0'
-                    "
-                  />
-                </svg>
+                <LockIcon :locked="!!row.locked" />
               </button>
               <span
                 v-if="row.node.kind === 'instance' || row.node.sourceId || row.node.unlinked"
@@ -3678,6 +3766,18 @@ defineExpose({
       </p>
     </aside>
   </section>
+  <AppFooter v-if="layout && bottom" class="print-status" print-active canvas=".print-canvas">
+    <span class="status-message"
+      >{{ formatLength(layout.width, layout.units) }} ×
+      {{ formatLength(layout.height, layout.units) }}
+      {{ layout.units === "mm" ? "mm" : "in" }} ·
+      {{ layout.pages.length }} pages</span
+    >
+    <div class="center-settings">
+      <SnapToggles v-model:grid="snap" v-model:objects="objectSnap" />
+    </div>
+    <span class="print-zoom">{{ Math.round(zoom * 100) }}%</span>
+  </AppFooter>
   <PrintExport
     v-if="layout"
     :open="exporting"
@@ -3906,27 +4006,8 @@ h3 {
   flex-direction: column;
   gap: 4px;
 }
-.edge-bottom.above-status {
-  bottom: 32px;
-}
-.print-status {
-  min-height: 32px;
-  box-sizing: border-box;
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  padding: 6px 10px;
-  background: var(--panel, #20252c);
-  font-size: 11px;
-}
-.print-status label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.print-zoom {
+  margin-left: auto;
 }
 .print-help {
   font-size: 12px;

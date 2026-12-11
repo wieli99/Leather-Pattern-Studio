@@ -1,4 +1,6 @@
+import { displayTemplate } from "../model/variables";
 import { flattenOutline } from "../model/flattenOutline";
+import type { Point } from "../model/project";
 import { textFont, measureText } from "../model/text";
 import { constructionGuides } from "./construction";
 import { drawAnnotation } from "./annotationRenderer";
@@ -8,6 +10,7 @@ import {
   drawTransformReadout,
 } from "./transformUi";
 import { isIndicator } from "../model/indicators";
+import { outlineDash } from "../model/outlineStyle";
 import { isClosedShape } from "../model/closedShape";
 import { drawStitches } from "./stitchRenderer";
 import { isCurve, cubicSegments } from "../model/curves";
@@ -19,8 +22,29 @@ import {
   applyMatrix,
   isPolygon,
   polygonFillets,
+  distance,
 } from "../model/geometry";
 import type { Shape } from "../model/project";
+/** Path commands that adapters of `shapePath` build a rounded rectangle from. */
+export interface RoundRectSink {
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  arc(x: number, y: number, radius: number, start: number, end: number): void;
+  closePath(): void;
+}
+/** Trace `roundRect` for path adapters that lack it, matching the canvas command. */
+export function traceRoundRect(sink: RoundRectSink, x: number, y: number, w: number, h: number, r: number) {
+  sink.moveTo(x + r, y);
+  sink.lineTo(x + w - r, y);
+  if (r) sink.arc(x + w - r, y + r, r, -Math.PI / 2, 0);
+  sink.lineTo(x + w, y + h - r);
+  if (r) sink.arc(x + w - r, y + h - r, r, 0, Math.PI / 2);
+  sink.lineTo(x + r, y + h);
+  if (r) sink.arc(x + r, y + h - r, r, Math.PI / 2, Math.PI);
+  sink.lineTo(x, y + r);
+  if (r) sink.arc(x + r, y + r, r, Math.PI, Math.PI * 1.5);
+  sink.closePath();
+}
 export function shapePath(ctx: CanvasRenderingContext2D | Path2D, s: Shape) {
   const a = s.points[0],
     b = s.points[s.points.length - 1];
@@ -221,23 +245,23 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
       const path = new Path2D(),
         m = shapeMatrix(s);
       path.addPath(primitive, new DOMMatrix([m.a, m.b, m.c, m.d, m.e, m.f]));
-      const selected = editor.pathCopy ? s.id === editor.pathCopy.source : editor.booleanOperation ? s.id === editor.booleanTarget : editor.selected.includes(s.id);
-      ctx.lineWidth = editor.booleanOperation && editor.booleanCutters.includes(s.id) ? Math.max(s.strokeWidth ?? 0.35, 2/editor.zoom) : s.strokeWidth ?? 0.35;
-      ctx.strokeStyle = editor.pathCopy?.path === s.id ? "#e34646" : editor.booleanOperation && editor.booleanCutters.includes(s.id) ? "#e34646" : preview
+      const selected = editor.pathCopy ? s.id === editor.pathCopy.source : editor.boolean ? s.id === editor.boolean.target : editor.selected.includes(s.id);
+      ctx.lineWidth = editor.boolean?.cutters.includes(s.id) ? Math.max(s.strokeWidth ?? 0.35, 2/editor.zoom) : s.strokeWidth ?? 0.35;
+      ctx.strokeStyle = editor.pathCopy?.path === s.id ? "#e34646" : editor.boolean?.cutters.includes(s.id) ? "#e34646" : preview
         ? color("preview")
         : selected
           ? color("accent")
           : editor.hover === s.id
             ? color("text")
             : color("shape");
-      if (!selected && !preview && editor.hover !== s.id && !(editor.booleanOperation && editor.booleanCutters.includes(s.id))) {
+      if (!selected && !preview && editor.hover !== s.id && !editor.boolean?.cutters.includes(s.id)) {
         ctx.strokeStyle = s.strokeColor ?? color("shape");
         ctx.globalAlpha = s.strokeOpacity ?? 1;
       }
       if (isClosedShape(s) && (!s.stitchOnly || selected || preview)) {
         ctx.save();
         ctx.globalAlpha = s.fillOpacity ?? (selected ? 0.12 : 0.05);
-        ctx.fillStyle = editor.booleanOperation && editor.booleanCutters.includes(s.id) ? "#e34646" : s.fillColor ?? (selected ? color("accent") : color("shape"));
+        ctx.fillStyle = editor.boolean?.cutters.includes(s.id) ? "#e34646" : s.fillColor ?? (selected ? color("accent") : color("shape"));
         ctx.fill(path, s.kind === "compound" ? "evenodd" : "nonzero");
         ctx.restore();
         if (s.fillMode === "skiving" || s.fillMode === "glueing" || s.fillMode === "cutout") {
@@ -279,8 +303,9 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
         ctx.textBaseline = "top";
         ctx.fillStyle = ctx.strokeStyle;
         const size = s.fontSize ?? 5;
-        const width = measureText(s.text ?? "", size, s).width;
-        (s.text ?? "").split("\n").forEach((line, i) => {
+        const shown = displayTemplate(s.text ?? "", editor.variableDocument.variables);
+        const width = measureText(shown, size, s).width;
+        shown.split("\n").forEach((line, i) => {
           const w = ctx.measureText(line).width;
           const x = s.points[0].x + (s.textAlign === "right" ? width - w : s.textAlign === "center" ? (width - w) / 2 : 0);
           const y = s.points[0].y + i * size * (s.lineSpacing ?? 1.2);
@@ -291,10 +316,37 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
             ctx.beginPath(); ctx.moveTo(x, y + offset); ctx.lineTo(x + w, y + offset); ctx.stroke();
           }
         });
-      } else if (!s.stitchOnly || selected || preview) ctx.stroke(path);
+      } else if (!s.stitchOnly || selected || preview) {
+        const dash = outlineDash(s);
+        if (dash.length) {
+          ctx.setLineDash(dash);
+          if (s.strokeStyle === "dotted") ctx.lineCap = "round";
+        }
+        ctx.stroke(path);
+      }
       ctx.restore();
     }
     (editor.preview ?? editor.document).shapes.filter(s => !editor.isHidden(s.id)).forEach((s) => shape(s));
+    const revealed = editor.panelHoverHidden;
+    if (revealed.length) {
+      // Hidden objects stay out of canvas hit tests; hovering their panel row shows where they are.
+      ctx.save();
+      ctx.strokeStyle = color("text");
+      ctx.lineWidth = 1 / z;
+      ctx.setLineDash([4 / z, 4 / z]);
+      for (const s of revealed) {
+        if (s.kind === "image" || s.kind === "text" || s.kind === "measurement" || isIndicator(s.kind)) {
+          const box = bounds([s], editor.units);
+          ctx.strokeRect(box.x, box.y, box.width, box.height);
+          continue;
+        }
+        const primitive = new Path2D(), path = new Path2D(), m = shapeMatrix(s);
+        shapePath(primitive, s);
+        path.addPath(primitive, new DOMMatrix([m.a, m.b, m.c, m.d, m.e, m.f]));
+        ctx.stroke(path);
+      }
+      ctx.restore();
+    }
     if (editor.array && editor.active.length && !editor.objectPicker) {
       const state = editor.array,
         box = bounds(editor.active),
@@ -349,6 +401,40 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
       ctx.stroke();
       ctx.restore();
     }
+    const calibration = editor.calibration;
+    if (calibration) {
+      // Review shows the segment on the scaled preview; picking shows it on the unchanged image.
+      const factor = calibration.stage === "review" ? editor.calibrationFactor ?? 1 : 1,
+        p1 = calibration.stage === "point1" ? calibration.candidate ?? calibration.p1 : calibration.p1,
+        raw = calibration.stage === "point2" ? calibration.candidate ?? calibration.p2 : calibration.p2,
+        p2 = raw && p1 ? { x: p1.x + (raw.x - p1.x) * factor, y: p1.y + (raw.y - p1.y) * factor } : raw;
+      ctx.save();
+      if (p1 && p2) {
+        ctx.lineWidth = 3 / z;
+        ctx.strokeStyle = color("panel");
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+        ctx.lineWidth = 1 / z;
+        ctx.strokeStyle = color("accent");
+        ctx.setLineDash([4 / z, 4 / z]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const label = editor.formatLength(distance(p1, p2)) + " " + editor.unitSymbol,
+          mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+        ctx.font = `${12 / z}px sans-serif`;
+        ctx.lineWidth = 3 / z;
+        ctx.strokeStyle = color("panel");
+        ctx.strokeText(label, mid.x + 6 / z, mid.y - 6 / z);
+        ctx.fillStyle = color("text");
+        ctx.fillText(label, mid.x + 6 / z, mid.y - 6 / z);
+      }
+      // The point following the pointer is shown by the drawn crosshair cursor, not a marker.
+      const candidate = calibration.stage === "review" ? null : calibration.candidate;
+      for (const p of [p1, p2]) if (p && p !== candidate) drawPivotPoint(ctx, p, z, color("accent"));
+      ctx.restore();
+    }
     if (editor.pathCopy?.path) {
       const target = editor.document.shapes.find(s => s.id === editor.pathCopy!.path);
       if (target) try {
@@ -363,17 +449,18 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
     }
     if (editor.booleanOperation && editor.preview) {
       ctx.save(); ctx.globalAlpha = 0.65;
-      editor.document.shapes.filter(s => editor.booleanCutters.includes(s.id)).forEach(s => shape(s, true));
+      editor.document.shapes.filter(s => editor.boolean?.cutters.includes(s.id)).forEach(s => shape(s, true));
       ctx.restore();
     }
     drawStitches(ctx,editor,color);
-    if (editor.trimMode && editor.pointerInside && editor.trimHighlight) {
-      const [a] = editor.trimHighlight;
+    const trimHighlight = editor.trim?.highlight;
+    if (trimHighlight && editor.pointerInside) {
+      const [a] = trimHighlight;
       ctx.save();
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
-      for (const p of editor.trimHighlight.slice(1)) ctx.lineTo(p.x, p.y);
+      for (const p of trimHighlight.slice(1)) ctx.lineTo(p.x, p.y);
       ctx.strokeStyle = color("canvas");
       ctx.lineWidth = 9 / z;
       ctx.stroke();
@@ -382,11 +469,51 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
       ctx.stroke();
       ctx.restore();
     }
-    if (editor.transformTool === "mirror" && editor.active.length && !editor.objectPicker) {
-      const line = editor.mirrorLine;
+    if (editor.segmentMode && !editor.transformTool) {
+      const span = (points: Point[]) => {
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        for (const p of points.slice(1)) ctx.lineTo(p.x, p.y);
+      };
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const hover = editor.pointerInside && !editor.gesture ? editor.segmentHover : null;
+      if (hover?.points.length) {
+        span(hover.points);
+        ctx.strokeStyle = color("accent");
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 7 / z;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      for (const segment of editor.segmentSelection) {
+        if (!segment.points.length) continue;
+        span(segment.points);
+        ctx.strokeStyle = color("canvas");
+        ctx.lineWidth = 7 / z;
+        ctx.stroke();
+        ctx.strokeStyle = color("accent");
+        ctx.lineWidth = 4 / z;
+        ctx.stroke();
+        // End markers show where the segment detaches from its shape.
+        ctx.fillStyle = color("canvas");
+        for (const p of [segment.points[0], segment.points.at(-1)!]) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 3.5 / z, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.lineWidth = 1.5 / z;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+    const mirror = editor.transform?.tool === "mirror" ? editor.transform.mirror : null;
+    if (mirror && editor.active.length && !editor.objectPicker) {
+      const line = mirror.line;
       const p = line ? line[0] : editor.transformPivot;
       const angle = line ? Math.atan2(line[1].y-p.y, line[1].x-p.x)
-        : (editor.transformAngle + ({x:0,y:90,positive:45,negative:-45}[editor.mirrorAxis ?? ""] ?? 0))*Math.PI/180;
+        : (editor.transformAngle + ({x:0,y:90,positive:45,negative:-45}[mirror.axis ?? ""] ?? 0))*Math.PI/180;
       ctx.save();
       ctx.strokeStyle = "#94a3b8";
       ctx.lineWidth = 1 / z;
@@ -399,7 +526,7 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
         ctx.lineTo(origin.x+Math.cos(a)*10000,origin.y+Math.sin(a)*10000);
         ctx.stroke();
       }
-      if (editor.mirrorAxis) {
+      if (mirror.axis) {
         ctx.beginPath();
         ctx.moveTo(p.x-Math.cos(angle)*10000,p.y-Math.sin(angle)*10000);
         ctx.lineTo(p.x+Math.cos(angle)*10000,p.y+Math.sin(angle)*10000);
@@ -408,7 +535,7 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
         ctx.setLineDash([6/z,4/z]);
         ctx.stroke();
       }
-      const hover = editor.pointerInside && !editor.space && !editor.placingPivot ? editor.mirrorHover : null;
+      const hover = editor.pointerInside && !editor.space && !editor.placingPivot ? mirror.hover : null;
       if (hover) {
         const [a,b] = hover.line;
         const scale = hover.axis === "edge" ? 1 : 10000;
@@ -587,7 +714,7 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
     }
     const drawingCursor =
       editor.pointerInside &&
-      editor.tool !== "select" &&
+      (editor.tool !== "select" || editor.calibrationPicking) &&
       editor.gesture?.kind !== "pan";
     const target = drawingCursor
       ? editor.cursor
@@ -609,12 +736,13 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
         const path = new Path2D();
         const m = shapeMatrix(source);
         path.addPath(primitive, new DOMMatrix([m.a, m.b, m.c, m.d, m.e, m.f]));
-        ctx.strokeStyle = color("canvas");
-        ctx.lineWidth = 5 / z;
-        ctx.stroke(path);
+        // A faint outline names the snap reference without looking like a selection.
+        ctx.save();
+        ctx.globalAlpha = 0.5;
         ctx.strokeStyle = color("preview");
-        ctx.lineWidth = 2 / z;
+        ctx.lineWidth = 1 / z;
         ctx.stroke(path);
+        ctx.restore();
       }
       ctx.lineWidth = 1 / z;
       ctx.setLineDash([4 / z, 4 / z]);
@@ -633,14 +761,11 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
     }
     if (target) {
       const p = target;
-      ctx.strokeStyle = color("preview");
-      ctx.lineWidth = 1 / z;
       ctx.beginPath();
       if (drawingCursor && editor.tool === "text") {
         // Match the initial 5 mm text line (1.2 line height), centered on placement.
         ctx.moveTo(p.x, p.y - 3);
         ctx.lineTo(p.x, p.y + 3);
-        ctx.stroke();
       } else {
         ctx.moveTo(p.x - 6 / z, p.y);
         ctx.lineTo(p.x - 2 / z, p.y);
@@ -650,7 +775,19 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
         ctx.lineTo(p.x, p.y - 2 / z);
         ctx.moveTo(p.x, p.y + 2 / z);
         ctx.lineTo(p.x, p.y + 6 / z);
-        ctx.stroke();
+      }
+      // A canvas-colored halo keeps the cursor readable over previews in the
+      // same color, such as a measurement arrowhead at high zoom.
+      ctx.lineCap = "butt";
+      ctx.strokeStyle = color("canvas");
+      ctx.lineWidth = 3 / z;
+      ctx.stroke();
+      ctx.strokeStyle = color("preview");
+      ctx.lineWidth = 1 / z;
+      ctx.stroke();
+      if (!(drawingCursor && editor.tool === "text")) {
+        ctx.fillStyle = color("canvas");
+        ctx.fillRect(p.x - 1.5 / z, p.y - 1.5 / z, 3 / z, 3 / z);
         ctx.fillStyle = color("preview");
         ctx.fillRect(p.x - 0.5 / z, p.y - 0.5 / z, 1 / z, 1 / z);
       }

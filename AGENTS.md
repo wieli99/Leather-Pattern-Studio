@@ -9,13 +9,14 @@
 Prefer the provided **Podman** workflow for a reproducible Node.js, Rust/Wasm, and browser-test environment matching CI. It requires Bash and a working Podman installation. Contributors may use an equivalent local environment; use `tools/dev/Containerfile` and `package-lock.json` as the toolchain and dependency references. Do not assume a particular operating system or install system tools without the contributor's agreement.
 
 - `tools/dev/run.sh dev`: install locked dependencies, generate Wasm, and serve at `http://127.0.0.1:5174`.
+- `tools/dev/run.sh dev-lan`: like `dev`, but also reachable from phones and tablets on the local network at `http://<LAN-IP>:5174` (the host firewall may need TCP port 5174 open). Use it only on trusted networks.
 - `tools/dev/run.sh fast`: install locked dependencies, check TypeScript, and run unit tests using existing generated Wasm/contracts. Run `tools/dev/run.sh npm run wasm` first on a fresh checkout or after Rust/contract changes.
 - `tools/dev/run.sh check`: run Rust tests, production build, unit tests, and three-engine browser tests.
 - `tools/dev/run.sh manual-check`: verify all manual screenshots against an existing production build in the reference browser container.
 - `tools/dev/run.sh npm run build`: generate contracts and release-optimized Wasm, check TypeScript, and build offline assets.
 - `tools/dev/run.sh npm run wasm`: generate contracts and development Wasm; used by the development runner.
 - `tools/dev/run.sh npm run wasm:release`: generate contracts and release-optimized Wasm; used by production builds.
-- `tools/dev/run.sh preview`: serve an existing production build, including offline support.
+- `tools/dev/run.sh preview`: serve an existing production build, including offline support. `tools/dev/run.sh preview-lan` serves it on the local network; offline support requires HTTPS or localhost, so it is unavailable there.
 
 ## Coding Style & Architecture
 
@@ -43,7 +44,7 @@ When committing user-visible changes with deferred documentation, include a shor
 
 Follow [the development and release workflow](docs/deployment.md) when preparing branches, dependency updates, or releases. Create feature/fix branches from updated `dev` and submit PRs to `dev`. External contributors should work in a fork and target the upstream `dev` branch. Maintainers use `dev` → `main` PRs for releases. Both branches require passing checks. Every successful `main` push deploys to Cloudflare, so treat merging a release PR as publishing.
 
-Use semantic versioning by convention. Before a release, prepare a separate version-bump commit on a branch from `dev`, updating `package.json` and `package-lock.json` together with `tools/dev/run.sh npm version patch --no-git-tag-version` (or `minor`, `major`, or an explicit version). Merge it through a PR into `dev` before opening the release PR. Release preparation is a maintainer responsibility; ordinary contribution PRs do not need version bumps. Versions, tags, and GitHub Releases are not generated automatically. Do not change the Rust document/file-format version merely to bump the application release version.
+Use semantic versioning by convention. Before a release, prepare a separate version-bump commit on a branch from `dev`, updating `package.json` and `package-lock.json` together with `tools/dev/run.sh npm version patch --no-git-tag-version` (or `minor`, `major`, or an explicit version). The same preparation PR adds the release to `CHANGELOG.md` and records the validated candidate in `docs/validation.md`, following the release steps in `docs/deployment.md`. Merge it through a PR into `dev` before opening the release PR. Release preparation is a maintainer responsibility; ordinary contribution PRs do not need version bumps. Versions, tags, and GitHub Releases are not generated automatically. Do not change the Rust document/file-format version merely to bump the application release version.
 
 ## Security and credentials
 

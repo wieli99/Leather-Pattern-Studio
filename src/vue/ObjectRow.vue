@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import VisibilityIcon from "./VisibilityIcon.vue";
+import LockIcon from "./LockIcon.vue";
 import {
   ContextMenuRoot,
   ContextMenuTrigger,
@@ -7,7 +9,7 @@ import {
   ContextMenuItem,
 } from "reka-ui";
 import { shapeArea } from "../model/area";
-import { ref, nextTick } from "vue";
+import { computed, ref, nextTick } from "vue";
 import type { Shape } from "../model/project";
 import { editor } from "../editor/instance";
 import { useEditorSelector } from "./useEditorSelector";
@@ -17,14 +19,17 @@ const props = defineProps<{ shape: Shape; selected: boolean }>();
 const inheritedState = useEditorSelector(
   editor,
   () =>
-    `${editor.isHidden(props.shape.id)}|${editor.isLocked(props.shape.id)}|${editor.revision}|${editor.booleanOperation}|${editor.booleanCutters.join(",")}`,
+    `${editor.isObjectHidden(props.shape.id)}|${editor.isLocked(props.shape.id)}|${editor.revision}|${editor.booleanOperation}|${editor.boolean?.cutters.join(",")}`,
 );
-const booleanRole = useEditorSelector(editor, () => editor.pathCopy ? editor.pathCopy.source === props.shape.id ? "target" : "other" : editor.booleanOperation ? editor.booleanTarget === props.shape.id ? "target" : "other" : null);
-const booleanOperand = useEditorSelector(editor, () => editor.pathCopy ? editor.pathCopy.path === props.shape.id : !!editor.booleanOperation && editor.booleanCutters.includes(props.shape.id));
+const booleanRole = useEditorSelector(editor, () => editor.pathCopy ? editor.pathCopy.source === props.shape.id ? "target" : "other" : editor.boolean ? editor.boolean.target === props.shape.id ? "target" : "other" : null);
+const booleanOperand = useEditorSelector(editor, () => editor.pathCopy ? editor.pathCopy.path === props.shape.id : !!editor.boolean?.cutters.includes(props.shape.id));
 const canToggleObjectState = useEditorSelector(
   editor,
   () => editor.canToggleObjectState,
 );
+/** Placeholders resolve here; renaming edits the stored template. */
+const variableScope = useEditorSelector(editor, () => editor.variableScope);
+const shownName = computed(() => (variableScope.value, editor.displayName(props.shape.name)));
 const hasCopiedStyling = useEditorSelector(
   editor,
   () => !!editor.copiedStyling,
@@ -35,14 +40,7 @@ const renaming = ref(false),
   input = ref<HTMLInputElement | null>(null);
 let settled = false;
 async function rename() {
-  if (
-    editor.transformTool || editor.offsetActive || editor.trimMode ||
-    editor.booleanOperation ||
-    editor.pathCopy || editor.array ||
-    editor.stitchMode ||
-    editor.isLocked(props.shape.id)
-  )
-    return;
+  if (editor.toolSession || editor.isLocked(props.shape.id)) return;
   settled = false;
   draft.value = props.shape.name;
   renaming.value = true;
@@ -62,7 +60,7 @@ function select(event: MouseEvent) {
   if (editor.objectPicker) { editor.pickToolObject(props.shape.id, event.shiftKey); return; }
   if (editor.pathCopy) { editor.pickPathCopy(props.shape.id); return; }
   if (editor.booleanOperation) { editor.pickBoolean(props.shape.id); return; }
-  if (editor.array || editor.transformTool || editor.offsetActive || editor.trimMode || editor.stitchMode) return;
+  if (editor.toolSession) return;
   editor.selectedGroups = [];
   editor.panelRevision++;
   (event.currentTarget as HTMLButtonElement).focus();
@@ -89,6 +87,7 @@ function openMenu() {
     <input
       ref="input"
       v-model="draft"
+      v-variable-hints="'all'"
       aria-label="Rename object"
       maxlength="200"
       @blur="finish()"
@@ -100,7 +99,7 @@ function openMenu() {
   <div
     v-else
     class="object-row"
-    :class="{ hidden: editor.isHidden(shape.id) }"
+    :class="{ hidden: editor.isObjectHidden(shape.id) }"
     :data-state-revision="inheritedState"
   >
     <ContextMenuRoot>
@@ -117,7 +116,7 @@ function openMenu() {
           <span>
             <ModeIcon :mode="shape.kind === 'line' ? 'polyline' : shape.kind" />
           </span>
-          {{ shape.name }}
+          {{ shownName }}
         </button>
       </ContextMenuTrigger>
       <ContextMenuPortal>
@@ -158,34 +157,23 @@ function openMenu() {
     <button
       class="object-state"
       :disabled="!canToggleObjectState"
-      :aria-label="`${shape.hidden ? 'Show' : 'Hide'} ${shape.name}`"
+      :aria-label="`${shape.hidden ? 'Show' : 'Hide'} ${shownName}`"
       :aria-pressed="!!shape.hidden"
       :title="
-        editor.isHidden(shape.id) && !shape.hidden
+        editor.isObjectHidden(shape.id) && !shape.hidden
           ? `Hidden by ${editor.inheritedStateSource(shape.id, 'hidden')}; toggles local visibility`
           : shape.hidden
-            ? 'Show object'
-            : 'Hide object'
+            ? 'Show object (Alt+click: show only this)'
+            : 'Hide object (Alt+click: show only this)'
       "
-      @click="editor.toggleObjectState(shape.id, 'hidden')"
+      @click="editor.toggleObjectState(shape.id, 'hidden', $event.altKey)"
     >
-      <svg
-        viewBox="0 0 24 24"
-        width="16"
-        height="16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-      >
-        <path d="M2 12 Q12 0 22 12 Q12 24 2 12Z" />
-        <circle cx="12" cy="12" r="3" />
-        <path v-if="shape.hidden" d="M3 3L21 21" />
-      </svg>
+      <VisibilityIcon :hidden="!!shape.hidden" />
     </button>
     <button
       class="object-state"
       :disabled="!canToggleObjectState"
-      :aria-label="`${shape.locked ? 'Unlock' : 'Lock'} ${shape.name}`"
+      :aria-label="`${shape.locked ? 'Unlock' : 'Lock'} ${shownName}`"
       :aria-pressed="!!shape.locked"
       :title="
         editor.isLocked(shape.id) && !shape.locked
@@ -196,19 +184,7 @@ function openMenu() {
       "
       @click="editor.toggleObjectState(shape.id, 'locked')"
     >
-      <svg
-        viewBox="0 0 24 24"
-        width="16"
-        height="16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-      >
-        <rect x="5" y="10" width="14" height="11" rx="2" :fill="shape.locked ? 'currentColor' : 'none'" />
-        <path
-          :d="shape.locked ? 'M8 10V6a4 4 0 018 0v4' : 'M8 10V6a4 4 0 018 0'"
-        />
-      </svg>
+      <LockIcon :locked="!!shape.locked" />
     </button>
   </div>
 </template>

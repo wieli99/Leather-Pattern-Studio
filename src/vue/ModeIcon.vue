@@ -15,12 +15,23 @@ const points = computed(() => {
   if (
     ["arrow", "arrow-head", "crosshair", "size-square", "size-ruler"].includes(m) ||
     m === "text" ||
+    m === "image" ||
     m === "measurement" ||
     m === "select" ||
-    m === "ellipse" ||
-    m.startsWith("polygon")
+    m === "segment-select"
   )
     return [];
+  // Box modes mark the two dragged corners of their bounding frame.
+  if (m === "polygon-box" || m === "ellipse")
+    return [
+      [2, 2],
+      [22, 22],
+    ];
+  if (m === "polygon")
+    return [
+      [12, 12],
+      [20.6, 9.2],
+    ];
   if (m === "control-curve")
     return [
       [3, 19],
@@ -54,17 +65,12 @@ const points = computed(() => {
             [4, 5],
             [20, 19],
           ];
-  if (m.startsWith("ellipse"))
-    return center.value
-      ? [
-          [12, 12],
-          [21, 12],
-          [12, 6],
-        ]
-      : [
-          [3, 6],
-          [21, 18],
-        ];
+  if (m === "ellipse-center")
+    return [
+      [12, 12],
+      [21, 12],
+      [12, 6],
+    ];
   if (m.startsWith("arc"))
     return center.value
       ? [
@@ -122,6 +128,10 @@ const points = computed(() => {
     <path v-else-if="mode === 'image'" d="M3 3H21V21H3ZM4 18L9 11L13 15L17 9L20 18M7 7H8" />
     <path v-else-if="mode === 'measurement'" d="M3 7H21V17H3ZM7 7V12M10 7V10M13 7V12M16 7V10M19 7V12" />
     <path v-else-if="mode === 'select'" d="M5 3L19 13L12 14L9 21Z" />
+    <template v-else-if="mode === 'segment-select'">
+      <path d="M3 13L13 3" stroke-width="2.4" />
+      <path d="M10 10L18.5 16L14.3 16.6L12.4 21Z" />
+    </template>
     <path v-else-if="mode === 'curve'" d="M3 18C8 18 16 6 21 6" />
     <template v-else-if="mode === 'control-curve'">
       <path d="M3 16V7M21 16V7" stroke-width="1" />
@@ -133,7 +143,7 @@ const points = computed(() => {
       <path d="M2 7V2H7M17 2H22V7M22 17V22H17M7 22H2V17" stroke-width="1" />
       <path d="M12 5L19 10L16.5 19H7.5L5 10Z" />
     </template>
-    <path v-else-if="mode === 'polygon'" d="M12 3L21 10L18 21H6L3 10Z" />
+    <path v-else-if="mode === 'polygon'" d="M12 3L20.6 9.2L17.3 19.3H6.7L3.4 9.2Z" />
     <path v-else-if="mode === 'polyline'" d="M3 18L9 6L16 15L21 5" />
     <path v-else-if="mode.startsWith('rectangle')" d="M4 5H20V19H4Z" />
     <template v-else-if="mode === 'ellipse'">

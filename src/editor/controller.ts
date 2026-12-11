@@ -1,7 +1,9 @@
+import { createId } from "../model/id";
 import { arrayPlacements, type ArrayKind, type ArraySettings } from "../model/array";
 import { objectSelection } from "../model/objectSelection";
 import { automaticPivot, type PivotMode } from "../model/pivot";
 import { pathPlacements } from "../model/pathPlacements";
+import { alignAxis, alignShapes, gapsFit, requiredUnits, unitBoxes, type AlignAction, type AlignReference, type AlignUnit } from "../model/align";
 import { transformShape } from "../model/geometry";
 import { stitchRunClosed } from "../model/stitchGeometry";
 import { booleanShapes } from "../model/booleanShapes";
@@ -12,21 +14,27 @@ import { stitchTools, type StitchTool } from "./stitchTools";
 import { copyTransferPlacements, shareReceivingGeometry, hitStitchHole, detachTransfer, makeTransfer, pieceFrame, stitchPiece, materialContains, copyStitchData, resolvedStitchGroups, receivingStitches, holeAppearance, holeMark, holeTouchesEdge } from "../model/stitchLayers";
 import type { StitchTransfer } from "../generated/StitchTransfer";
 import { hitsTransformShaft } from "./transformUi";
+import { pinchView, pointerScaleFor } from "./touchGestures";
 import {snapRigidMove,snapRotation} from "./rigidTransform";
 import { reconcilePrintLayouts } from "../model/printLayout";
 import { formatLength, unitSymbol, type UnitMode } from "../model/units";
+import { bakeOnceText, evaluateBinding, mapShapes, pruneBindings, recompute, withBinding } from "../model/bindings";
+import { propertyChanges, clampFillets, applyChanges, getProperty, keepLinkedCenter, PROPERTIES, type PropertyId } from "../model/propertySetters";
+import { bakeFormula, bindingUnit, displayTemplate, hasPlaceholders, resolveVariables, type VariableScope } from "../model/variables";
 import { resizeText } from "../model/text";
+import { formulaReferences } from "../model/expression";
 import type { ImportedImage } from "./imageImport";
 import type { VectorImport } from "./vectorImport";
 import { truncateSvgName } from "./svgImportCompatibility";
 import { DOCUMENT_VERSION } from "../model/project";
-import { isIndicator } from "../model/indicators";
-import { inheritedStateSource, objectTreeFromShapes, reconcileObjectTree, treeInDrawingOrder, flattenObjectTree, findObjectNode, mapObjectTree, moveObjectNodes, objectState, filterObjectTree, type ObjectNode } from "../model/objectTree";
+import { isIndicator, isOutlineKind } from "../model/indicators";
+import { hasStyledOutline, isOutlineStyle } from "../model/outlineStyle";
+import { inheritedStateSource, placeBesideSources, objectTreeFromShapes, reconcileObjectTree, treeInDrawingOrder, flattenObjectTree, findObjectNode, mapObjectTree, moveObjectNodes, objectState, filterObjectTree, type ObjectNode } from "../model/objectTree";
 import { shapeArea } from "../model/area";
 import { mergeShapes } from "../model/merge";
 import { offsetShape, type OffsetJoin } from "../model/offset";
 import { flattenContours } from "../model/flattenOutline";
-import { trimAt } from "../model/trim";
+import { trimAt, segmentKey, segmentAt, segmentsOf, splitSegments, sameSegment, segmentInBox, type SegmentRef } from "../model/trim";
 import {
   defaultStitchSettings,
   validateStitchSettings,
@@ -99,11 +107,17 @@ import {
   type Bounds,
 } from "../model/geometry";
 import { Core, type Snapshot } from "./core";
-import { ProjectFiles, recovery, type Recovery } from "./persistence";
+import { calibrateImage, hasGeometryBinding, minCalibrationSpan, pointInImage } from "../model/imageCalibration";
+import { idleStitchOperation, idleStitchSession, type AlignSession, type ArraySession, type CalibrationSession, type OffsetSession, type StitchSession, type TransformSession, type TransformTool, type TrimSession } from "./toolSessions";
+import { conflictCopyName, ProjectFiles, recovery, type Recovery, type SaveConflict, type SaveOptions } from "./persistence";
+// Frozen: comparing documents must not migrate stitching, e.g. the flattened holes of print scenes.
 const fingerprint = (doc: Doc) => {
   const tree = reconcileObjectTree(doc.objectTree ?? objectTreeFromShapes(doc.shapes), doc.shapes);
-  return JSON.stringify(parseProject(JSON.stringify({ ...doc, objectTree: tree, shapes: treeInDrawingOrder(tree, doc.shapes) })));
+  return JSON.stringify(parseProject(JSON.stringify({ ...doc, objectTree: tree, shapes: treeInDrawingOrder(tree, doc.shapes) }), { frozen: true }));
 };
+export type ToolSession = "stitch" | "array" | "path-copy" | "boolean" | "trim" | "offset" | "align" | "calibration" | "transform";
+/** Transforms that apply to detached segments; Corners needs whole objects. */
+export type SegmentTransformTool = "move" | "rotate" | "scale" | "mirror";
 export type Gesture = {
   kind: "move" | "scale" | "rotate" | "vertex" | "corner" | "marquee" | "pan";
   start: Point;
@@ -204,6 +218,42 @@ export class Controller {
   }
   projectEpoch = 0;
   document = emptyDocument();
+  /** Document whose variables apply to fields right now, including uncommitted edits. */
+  get variableDocument(): Doc {
+    return this.propertySession?.next ?? this.pendingDocument ?? this.document;
+  }
+  /** False for scenes such as print layouts, where formulas are used once instead. */
+  linksEnabled = true;
+  /** Print scenes carry receivers' flattened holes; only Model documents migrate legacy stitching. */
+  frozenParsing = false;
+  parse(text: string) { return parseProject(text, { frozen: this.frozenParsing }); }
+  /** Object, group or text name with `{name}` placeholders resolved. */
+  displayName(template: string) {
+    return displayTemplate(template, this.variableDocument.variables);
+  }
+  /** Text boxes follow the shown text, so placeholder values size them. */
+  private syncTextBoxes(doc: Doc): Doc {
+    // One-time `{=name}` values become literal text before boxes are measured.
+    doc = bakeOnceText(doc);
+    let changed = false;
+    const fit = (s: Shape) => {
+      if (s.kind !== "text" || !s.text || !(hasPlaceholders(s.text) || /\{\{|\}\}/.test(s.text))) return s;
+      const next = keepLinkedCenter(s, resizeText(s, displayTemplate(s.text, doc.variables)));
+      if (next.points.every((p, i) => Math.abs(p.x - s.points[i].x) < 1e-9 && Math.abs(p.y - s.points[i].y) < 1e-9)) return s;
+      changed = true;
+      return next;
+    };
+    // Print snapshots hold their own labels; their boxes drive page tiling.
+    const next = mapShapes(doc, fit);
+    return changed ? next : doc;
+  }
+  private scopeCache: { variables: Doc["variables"]; scope: VariableScope } | null = null;
+  get variableScope(): VariableScope {
+    const variables = this.variableDocument.variables;
+    if (!this.scopeCache || this.scopeCache.variables !== variables)
+      this.scopeCache = { variables, scope: resolveVariables(variables) };
+    return this.scopeCache.scope;
+  }
   preview: Doc | null = null;
   revision = 0;
   canUndo = false;
@@ -212,8 +262,9 @@ export class Controller {
   busy = false;
   dirty = false;
   savedBaseline = fingerprint(emptyDocument());
-  transformTool: "move" | "rotate" | "scale" | "mirror" | "corner" | null = null;
-  transformOriginal: Doc | null = null;
+  /** The open Move, Rotate, Resize, Mirror or Corners tool. Pivot and values are shared with gestures. */
+  transform: TransformSession | null = null;
+  get transformTool() { return this.transform?.tool ?? null; }
   transformPivot: Point = { x: 0, y: 0 };
   placingPivot = false;
   transformOrientation: "world" | "local" = "local";
@@ -221,19 +272,17 @@ export class Controller {
   transformValues = { x: 0, y: 0, angle: 0, sx: 1, sy: 1 };
   transformError = "";
   transformGeneration = 0;
-  transformDraft: Doc | null = null;
-  offsetActive = false;
+
   offsetDistance = 3;
   offsetJoin: OffsetJoin = "sharp";
-  offsetError = "";
-  offsetDraft: Doc | null = null;
-  offsetIds: string[] = [];
-  offsetDrag: { start: Point; distance: number; normal: Point } | null = null;
+  /** The open Offset tool: its preview, the copies it adds and an outline being dragged. */
+  offset: OffsetSession | null = null;
+  get offsetActive() { return !!this.offset; }
   private offsetDragAt(raw: Point) {
     const originals = this.document.shapes.filter(s => this.selected.includes(s.id));
-    const index = this.offsetIds.findIndex(id => {
-      const shape = this.offsetDraft?.shapes.find(s => s.id === id);
-      return shape && hitTest(shape, raw, 8 / this.zoom, this.units);
+    const index = (this.offset?.ids ?? []).findIndex(id => {
+      const shape = this.offset?.draft?.shapes.find(s => s.id === id);
+      return shape && hitTest(shape, raw, this.pick(8), this.units);
     });
     const source = originals[index];
     if (!source) return null;
@@ -258,18 +307,124 @@ export class Controller {
     return normal;
   }
   get canOffset() {
-    return this.ready && !this.busy && !this.printLayoutActive && !!this.selected.length && !this.selectionLocked && this.active.every(s =>
+    return !this.segmentTransform && this.ready && this.toolIdle && !this.printLayoutActive && !!this.selected.length && !this.selectionLocked && this.active.every(s =>
         ["line", "polyline", "curve", "control-curve", "rectangle", "circle", "ellipse", "arc", "compound"].includes(s.kind) &&
         !s.stitchOnly && !this.isHidden(s.id));
   }
   activateOffset() {
+    if (this.deferUntilSettled(() => this.activateOffset())) return;
     if (!this.canOffset) return;
-    this.cancel();
-    this.tool = "select";
-    this.mode = "select";
-    this.beginToolSelection();
-    this.offsetActive = true;
+    this.beginToolSession();
+    this.offset = { draft: null, ids: [], error: "", drag: null };
     this.refreshOffset();
+  }
+  alignReference: AlignReference = "selection";
+  /** Fixed gap in millimetres for Equalize gaps, or null to share the existing span equally. */
+  alignGap: number | null = null;
+  /** The open Align tool: its targets and up to one choice per axis. */
+  align: AlignSession | null = null;
+  get alignActive() { return !!this.align; }
+  get canAlign() {
+    return this.canStartTransform("move");
+  }
+  activateAlign() {
+    if (this.deferUntilSettled(() => this.activateAlign())) return;
+    if (!this.canAlign) return;
+    this.beginToolSession();
+    this.align = { x: null, y: null, draft: null, units: [], gapsFit: { x: true, y: true } };
+    this.refreshAlign();
+  }
+  setAlignReference(reference: AlignReference) {
+    this.alignReference = reference;
+    // Print reads these preferences too, without a Model session.
+    if (this.align) this.refreshAlign();
+    else this.notify();
+  }
+  setAlignGap(gap: number | null) {
+    this.alignGap = gap === null || Number.isFinite(gap) && gap >= 0 ? gap : this.alignGap;
+    if (this.align) this.refreshAlign();
+    else this.notify();
+  }
+  /** Choose an action for its axis; choosing the selected action again clears that axis. */
+  toggleAlign(action: AlignAction) {
+    const align = this.align;
+    if (!align) return;
+    const key = alignAxis(action);
+    align[key] = JSON.stringify(align[key]) === JSON.stringify(action) ? null : action;
+    this.refreshAlign();
+  }
+  isAlignChosen(action: AlignAction) {
+    return !!this.align && JSON.stringify(this.align[alignAxis(action)]) === JSON.stringify(action);
+  }
+  /** Whether the current targets and reference support an action; busy state only disables controls. */
+  private alignSupported(align: AlignSession, action: AlignAction) {
+    return align.units.length >= requiredUnits(action, this.alignReference, this.alignGap) &&
+      (action.kind !== "distribute" || !action.mode.startsWith("gaps") || this.alignGap !== null || align.gapsFit[alignAxis(action)]);
+  }
+  alignAvailable(action: AlignAction) {
+    return !!this.align && !this.busy && this.alignSupported(this.align, action);
+  }
+  refreshAlign() {
+    const align = this.align;
+    if (!align) return;
+    align.draft = null;
+    this.preview = null;
+    // Targets only change through Select Objects, which refreshes here; undo and redo end the session.
+    align.units = this.computeAlignUnits();
+    const boxes = unitBoxes(this.document.shapes, align.units, this.units);
+    align.gapsFit = { x: gapsFit(boxes, "x"), y: gapsFit(boxes, "y") };
+    // Choices the current targets or reference cannot use are dropped rather than kept hidden.
+    if (align.x && !this.alignSupported(align, align.x)) align.x = null;
+    if (align.y && !this.alignSupported(align, align.y)) align.y = null;
+    const actions = [align.x, align.y].filter((a): a is AlignAction => !!a);
+    const shapes = actions.length && !this.toolSelectionError
+      ? alignShapes(this.document.shapes, align.units, actions, this.alignReference, this.units, this.alignGap) : null;
+    if (shapes) {
+      // Unselected stitching follows its piece in the preview exactly as it will on Apply.
+      align.draft = this.normalizeTree(reconcileStitches({ ...this.document, shapes }, this.document));
+      this.preview = align.draft;
+    }
+    this.notify();
+  }
+  /**
+   * Independent objects for alignment, in selection order. A selected group moves as one
+   * unit with its nested groups, and selected stitching moves with its selected parent.
+   */
+  private computeAlignUnits(): AlignUnit[] {
+    const selected = new Set(this.selected);
+    const groups = this.selectedGroups.flatMap(id => {
+      const node = findObjectNode(this.tree, id);
+      return node?.kind === "group" ? [{ node, ids: flattenObjectTree(node.children).filter(x => selected.has(x)) }] : [];
+    });
+    const outer = groups.filter(g => !groups.some(o => o !== g && o.node.kind === "group" && !!findObjectNode(o.node.children, g.node.id)));
+    const covered = new Set(outer.flatMap(g => g.ids));
+    const shapes = new Map(this.document.shapes.map(s => [s.id, s]));
+    const free = this.selected.filter(id => !covered.has(id) && shapes.has(id));
+    const parent = (id: string) => {
+      const owner = shapes.get(id)?.stitchParentId;
+      return owner && selected.has(owner) ? owner : undefined;
+    };
+    const units = [
+      ...outer.map(g => g.ids),
+      ...free.filter(id => !parent(id)).map(id => [id, ...free.filter(child => parent(child) === id)]),
+    ];
+    // Units that only contain stitching follow their parent's unit instead.
+    for (const id of free.filter(id => parent(id) && covered.has(parent(id)!)))
+      units.find(unit => unit.includes(parent(id)!))?.push(id);
+    const order = new Map(this.selected.map((id, index) => [id, index]));
+    const first = (ids: string[]) => Math.min(...ids.map(id => order.get(id) ?? Infinity));
+    return units.filter(ids => ids.length).sort((a, b) => first(a) - first(b)).map(ids => ({ ids }));
+  }
+  get canApplyAlign() {
+    return !!this.align?.draft && !this.objectPicker && !this.toolSelectionError && !this.busy;
+  }
+  /** Commit the previewed alignment as one undo step and keep the aligned objects selected. */
+  async applyAlign() {
+    if (!this.canApplyAlign) return false;
+    const next = this.align!.draft!;
+    this.toolSelection = null;
+    this.cancel();
+    return this.commit(next);
   }
   setOffsetDistance(value: number) {
     this.offsetDistance = value;
@@ -280,9 +435,10 @@ export class Controller {
     this.refreshOffset();
   }
   refreshOffset() {
-    if (!this.offsetActive) return;
-    this.offsetDraft = null;
-    this.offsetIds = [];
+    const offset = this.offset;
+    if (!offset) return;
+    offset.draft = null;
+    offset.ids = [];
     this.preview = null;
     if (!this.selected.length) { this.notify(); return; }
     try {
@@ -300,19 +456,22 @@ export class Controller {
         return copy ? [{ kind: "object" as const, id: copy.id }, node] : [node];
       });
       const next = { ...this.document, shapes: [...this.document.shapes, ...copies.map(c => c.shape)], objectTree: insert(this.tree) };
-      parseProject(JSON.stringify(this.normalizeTree(next)));
-      this.offsetDraft = next;
-      this.offsetIds = copies.map(c => c.shape.id);
-      this.offsetError = "";
+      this.parse(JSON.stringify(this.normalizeTree(next)));
+      offset.draft = next;
+      offset.ids = copies.map(c => c.shape.id);
+      offset.error = "";
       this.preview = next;
     } catch (error) {
-      this.offsetError = String(error).replace(/^Error: /, "");
+      offset.error = String(error).replace(/^Error: /, "");
     }
     this.notify();
   }
+  get canApplyOffset() {
+    return !!this.offset?.draft && !this.offset.error && !this.objectPicker && !this.toolSelectionError && !this.busy;
+  }
   async applyOffset() {
-    if (this.objectPicker || this.toolSelectionError || !this.offsetActive || !this.offsetDraft || this.offsetError || this.busy) return;
-    const next = this.offsetDraft, ids = this.offsetIds;
+    if (!this.canApplyOffset) return;
+    const next = this.offset!.draft!, ids = this.offset!.ids;
     this.toolSelection = null;
     this.cancel();
     if (await this.commit(next)) {
@@ -321,8 +480,166 @@ export class Controller {
       this.notify();
     }
   }
+  /** The open Calibrate image tool: two points picked on one image and their known distance. */
+  calibration: CalibrationSession | null = null;
+  get calibrationActive() { return !!this.calibration; }
+  /** Why Calibrate image cannot start for the current selection, or "" when it can. */
+  get calibrationUnavailable() {
+    const image = this.selected.length === 1 ? this.document.shapes.find(s => s.id === this.selected[0]) : undefined;
+    if (image?.kind !== "image") return "Select one image";
+    if (this.isLocked(image.id) || this.isHidden(image.id)) return "Select a visible, unlocked image";
+    if (hasGeometryBinding(image)) return "Unlink the image's position and size from variables first";
+    return "";
+  }
+  get canCalibrateImage() {
+    return !this.segmentTransform && this.ready && this.toolIdle && !this.printLayoutActive && !this.calibrationUnavailable;
+  }
+  activateCalibration() {
+    if (this.deferUntilSettled(() => this.activateCalibration())) return;
+    if (!this.canCalibrateImage) return;
+    this.beginToolSession();
+    this.calibration = {
+      imageId: this.selected[0], stage: "point1", p1: null, p2: null, candidate: null,
+      distance: null, confirmed: null, pointerPixel: null, draft: null, error: "",
+    };
+    this.refreshCalibration();
+  }
+  get calibrationImage() {
+    const id = this.calibration?.imageId;
+    return id ? this.document.shapes.find(s => s.id === id) ?? null : null;
+  }
+  get calibrationPicking() {
+    return !!this.calibration && this.calibration.stage !== "review";
+  }
+  /** Distance between the picked points, following the pointer while point 2 is picked. */
+  get calibrationMeasured() {
+    const run = this.calibration;
+    if (!run) return null;
+    const p1 = run.stage === "point1" ? run.candidate ?? run.p1 : run.p1,
+      p2 = run.stage === "point2" ? run.candidate : run.p2;
+    return p1 && p2 ? distance(p1, p2) : null;
+  }
+  /** Re-pick one point; Escape returns to the reviewed points. */
+  pickCalibrationPoint(stage: "point1" | "point2") {
+    const run = this.calibration;
+    if (!run) return;
+    if (run.stage === "review" && run.p1 && run.p2) run.confirmed = { p1: run.p1, p2: run.p2 };
+    run.stage = stage;
+    run.candidate = null;
+    this.refreshCalibration();
+  }
+  /** Move the candidate point to a canvas pixel; Shift keeps point 2 at a multiple of 45° from point 1. */
+  moveCalibration(pixel: Point, shift = false) {
+    const run = this.calibration;
+    if (!run || run.stage === "review" || this.busy) return;
+    this.pointerInside = true;
+    run.pointerPixel = { ...pixel };
+    // Image features are not geometry, so picking ignores object and grid snapping.
+    let point = this.world(pixel);
+    const anchor = run.stage === "point2" ? run.p1 : run.stage === "point1" && run.confirmed ? run.confirmed.p2 : null;
+    if (shift && anchor) {
+      const angle = Math.round(Math.atan2(point.y - anchor.y, point.x - anchor.x) / (Math.PI / 4)) * Math.PI / 4,
+        radius = distance(point, anchor);
+      point = { x: anchor.x + radius * Math.cos(angle), y: anchor.y + radius * Math.sin(angle) };
+    }
+    run.candidate = point;
+    this.cursor = point;
+    this.refreshCalibration();
+  }
+  /** Accept the candidate point; false when no point is being picked. */
+  confirmCalibrationPoint() {
+    const run = this.calibration;
+    if (!run || run.stage === "review") return false;
+    if (!run.candidate || run.error) return true;
+    if (run.stage === "point1") run.p1 = run.candidate;
+    else run.p2 = run.candidate;
+    run.candidate = null;
+    run.stage = run.stage === "point1" && !run.p2 ? "point2" : "review";
+    if (run.stage === "review") run.confirmed = null;
+    this.refreshCalibration();
+    return true;
+  }
+  /** Escape while picking: return to reviewed points or step back to point 1; false when there is nothing to undo. */
+  cancelCalibrationPoint() {
+    const run = this.calibration;
+    if (!run || run.stage === "review") return false;
+    run.candidate = null;
+    if (run.confirmed) {
+      run.p1 = run.confirmed.p1;
+      run.p2 = run.confirmed.p2;
+      run.confirmed = null;
+      run.stage = "review";
+    } else if (run.stage === "point2") {
+      run.p1 = null;
+      run.stage = "point1";
+    } else {
+      // Nothing to step back to: the caller cancels the tool and refocuses the canvas.
+      return false;
+    }
+    this.refreshCalibration();
+    return true;
+  }
+  setCalibrationDistance(value: number | null) {
+    const run = this.calibration;
+    if (!run) return;
+    run.distance = value;
+    this.refreshCalibration();
+  }
+  /** Scale factor the known distance gives, or null until both are known. */
+  get calibrationFactor() {
+    const run = this.calibration, measured = run?.p1 && run.p2 ? distance(run.p1, run.p2) : 0;
+    return run?.distance && measured >= minCalibrationSpan ? run.distance / measured : null;
+  }
+  /** Rebuild the preview from the unchanged document. */
+  refreshCalibration() {
+    const run = this.calibration;
+    if (!run) return;
+    run.draft = null;
+    run.error = "";
+    this.preview = null;
+    const image = this.calibrationImage;
+    if (!image) run.error = "The image is no longer available.";
+    else if (run.stage !== "review") {
+      if (run.candidate && !pointInImage(image, run.candidate)) run.error = "Pick a point on the image.";
+      else {
+        const other = run.stage === "point1" ? run.p2 : run.p1;
+        if (run.candidate && other && distance(other, run.candidate) < minCalibrationSpan)
+          run.error = "Pick two different points.";
+      }
+    } else if (run.p1 && run.p2 && run.distance !== null) {
+      const result = calibrateImage(image, run.p1, run.p2, run.distance);
+      if (typeof result === "string") run.error = result;
+      else {
+        try {
+          const next = { ...this.document, shapes: this.document.shapes.map(s => s.id === image.id ? result : s) };
+          this.parse(JSON.stringify(next));
+          run.draft = next;
+          this.preview = next;
+        } catch (error) {
+          run.error = String(error).replace(/^Error: /, "");
+        }
+      }
+    }
+    this.notify();
+  }
+  get canApplyCalibration() {
+    return !!this.calibration?.draft && this.calibration.stage === "review" && !this.calibration.error && !this.busy;
+  }
+  /** Confirms a point being picked; otherwise commits the scaled image as one undo step. */
+  async applyCalibration() {
+    if (this.confirmCalibrationPoint()) return;
+    if (!this.canApplyCalibration) return;
+    const next = this.calibration!.draft!, id = this.calibration!.imageId;
+    this.toolSelection = null;
+    this.cancel();
+    if (await this.commit(next)) {
+      this.selectedGroups = [];
+      this.selected = [id];
+      this.notify();
+    }
+  }
   get transformAngle() {
-    const s = (this.transformOriginal?.shapes.filter((s) =>
+    const s = (this.transform?.original.shapes.filter((s) =>
       this.selected.includes(s.id),
     ) ?? this.active)[0];
     if (this.transformOrientation !== "local" || this.active.length !== 1)
@@ -337,10 +654,10 @@ export class Controller {
     return (Math.atan2(m.b, m.a) * 180) / Math.PI;
   }
   pauseGesture() {
-    if (this.offsetDrag) {
-      const startingDistance = this.offsetDrag.distance;
-      this.offsetDrag = null;
-      this.setOffsetDistance(startingDistance);
+    const offsetDrag = this.offset?.drag;
+    if (offsetDrag) {
+      this.offset!.drag = null;
+      this.setOffsetDistance(offsetDrag.distance);
     }
     const gesture = this.gesture;
     if (gesture && !this.transformTool && gesture.kind !== "pan") {
@@ -372,21 +689,22 @@ export class Controller {
 
   get transformValid() {
     if (this.objectPicker || this.toolSelectionError) return false;
-    if (this.transformTool === "mirror" && !this.mirrorAxis) return false;
+    if (this.transform?.tool === "mirror" && !this.transform.mirror.axis) return false;
     if (!this.preview) return !this.transformError;
     try {
-      parseProject(JSON.stringify(this.normalizeTree(this.preview)));
+      this.parse(JSON.stringify(this.normalizeTree(this.preview)));
       return !this.transformError;
     } catch {
       return false;
     }
   }
   private captureNumericBasis() {
-    if (!this.transformTool || ["mirror", "corner"].includes(this.transformTool) || this.transformError) return;
+    const transform = this.transform;
+    if (!transform || ["mirror", "corner"].includes(transform.tool) || this.transformError) return;
     // Numeric inputs are absolute within this basis; the displayed automatic
     // pivot can follow preview bounds without changing the calculation pivot.
-    const document = this.transformDraft ?? this.preview ?? this.transformOriginal;
-    if (document) this.numericTransformBasis = {
+    const document = transform.draft ?? this.preview ?? transform.original;
+    transform.numericBasis = {
       document,
       values: {...this.transformValues},
       pivot: {...this.transformPivot},
@@ -394,9 +712,10 @@ export class Controller {
     };
   }
   rebaseTransform() {
-    this.numericTransformBasis = null;
-    if (this.transformTool && this.preview && !this.transformError)
-      this.transformOriginal = this.preview;
+    if (this.transform) {
+      this.transform.numericBasis = null;
+      if (this.preview && !this.transformError) this.transform.original = this.preview;
+    }
     this.transformValues = { x: 0, y: 0, angle: 0, sx: 1, sy: 1 };
     this.captureNumericBasis();
   }
@@ -505,7 +824,8 @@ export class Controller {
   }
 
   setTransformValues(values: Partial<typeof this.transformValues>) {
-    if (!this.transformOriginal) return;
+    const original = this.transform?.original;
+    if (!original) return;
     const previous = { ...this.transformValues };
     this.transformValues = { ...this.transformValues, ...values };
     if (this.transformTool === "mirror") { this.refreshMirror(); return; }
@@ -537,7 +857,7 @@ export class Controller {
         y: this.transformPivot.y + dx * Math.sin(t) + dy * Math.cos(t),
       };
     }
-    const basis = this.numericTransformBasis;
+    const basis = this.transform?.numericBasis;
     if (basis && this.transformTool !== "corner") {
       const old = basis.values;
       this.updateTransformPreview({
@@ -552,8 +872,8 @@ export class Controller {
       return;
     }
     const next = {
-      ...this.transformOriginal,
-      shapes: this.transformOriginal.shapes.map((s) =>
+      ...original,
+      shapes: original.shapes.map((s) =>
         !this.selected.includes(s.id)
           ? s
           : this.transformTool === "move"
@@ -570,13 +890,13 @@ export class Controller {
     this.updateTransformPreview(next);
   }
   updateTransformPreview(next: Doc) {
-    const baseline = this.transformOriginal ?? this.document;
+    const baseline = this.transform?.original ?? this.document;
     if (this.transformTool === "corner")
       next = { ...next, stitchGroups: baseline.stitchGroups };
     next = reconcileStitches(next, baseline);
-    this.transformDraft = next;
+    if (this.transform) this.transform.draft = next;
     try {
-      parseProject(JSON.stringify(this.normalizeTree(next)));
+      this.parse(JSON.stringify(this.normalizeTree(next)));
       this.transformError = "";
       this.preview = next;
       this.centerAutomaticPivot();
@@ -606,15 +926,29 @@ export class Controller {
   arcSweep = 0;
   arcRawSweep = 0;
   arcLast: number | undefined;
-  propertySession: { original: Doc; next: Doc } | null = null;
+  propertySession: { original: Doc; next: Doc; epoch: number } | null = null;
   selected: string[] = [];
   hover = "";
+  /** Object-panel row under the pointer. Canvas hover ignores hidden objects, so the panel reveals them. */
+  panelHover = "";
+  setPanelHover(id = "") {
+    if (this.panelHover === id) return;
+    this.panelHover = id;
+    this.notifyPointer();
+  }
+  /** Hidden shapes outlined for the hovered object-panel row (an object or every member of a group). */
+  get panelHoverHidden(): Shape[] {
+    const node = this.panelHover ? findObjectNode(this.tree, this.panelHover) : undefined;
+    if (!node) return [];
+    const ids = new Set(node.kind === "group" ? flattenObjectTree(node.children) : [node.id]);
+    return this.document.shapes.filter(s => ids.has(s.id) && this.isHidden(s.id));
+  }
   pending: Point[] = [];
   cursor: Point = { x: 0, y: 0 };
   snapTarget: Point | null = null;
   snapKind: SnapKind | null = null;
   pointerInside = false;
-  private clipboardOrigin=crypto.randomUUID();
+  private clipboardOrigin=createId();
   private clipboardPixel: Point | null = null;
   smartGuides: SmartGuide[] = [];
   grid = true;
@@ -628,6 +962,15 @@ export class Controller {
   rulers = false;
   theme = "dark";
   zoom = defaultGridView.zoom;
+  /** Enlarges screen-space hit areas for the current pointer: 1 for mouse and pen, larger for touch. */
+  pointerScale = 1;
+  /** A hit or snap tolerance of `pixels` screen pixels, in world units, for the current pointer. */
+  pick(pixels: number) {
+    return (pixels * this.pointerScale) / this.zoom;
+  }
+  setPointerType(type: string) {
+    this.pointerScale = pointerScaleFor(type);
+  }
   pan = { ...defaultGridView.pan };
   width = 900;
   height = 700;
@@ -698,23 +1041,29 @@ export class Controller {
       this.placingPivot,
       this.objectPicker,
       this.booleanOperation,
-      this.booleanPicker,
-      this.booleanCutters.join(","),
-      this.booleanError,
-      this.booleanEmpty,
+      this.boolean?.picker,
+      this.boolean?.cutters.join(","),
+      this.boolean?.error,
+      this.boolean?.empty,
       this.trimMode,
-      JSON.stringify(this.trimDraft),
+      JSON.stringify(this.trim?.draft),
       this.trimMode ? this.transformError : "",
       this.stitchMode,
       this.stitchMode ? this.version : 0,
       this.stitchSelected.join(","),
-      JSON.stringify(this.stitchDraft),
+      JSON.stringify(this.stitch.draft),
       JSON.stringify(this.stitchSettings),
-      this.stitchError,
+      this.stitch.error,
       this.transformTool,
       this.transformTool ? this.version : 0,
       this.offsetActive,
       this.offsetActive ? this.version : 0,
+      this.alignActive,
+      this.alignReference,
+      this.alignGap,
+      JSON.stringify([this.align?.x, this.align?.y]),
+      this.align?.draft ? this.version : 0,
+      JSON.stringify(this.calibration && { ...this.calibration, draft: !!this.calibration.draft }),
       this.revision,
       this.ready,
       this.message,
@@ -730,12 +1079,14 @@ export class Controller {
       this.lastPolyline,
       this.selected.join(","),
       this.selectedGroups.join(","),
+      this.segmentSelection.map(segmentKey).join(","),
       this.panelRevision,
       this.pending.length,
       this.selectionToolsAvailable,
       !!this.guideDrag,
       this.gesture?.kind,
       this.gesture?.handleSide,
+      this.measurementObjectsHidden,
       this.grid,
       this.objects,
       this.units,
@@ -744,12 +1095,15 @@ export class Controller {
       this.rulers,
       this.theme,
       this.restore?.time,
+      this.saveConflict?.reason,
+      this.saveConflict?.name,
+      this.diskChange,
       this.propertySession ? this.version : 0,
     ].join("|");
   cursorSnapshot = () =>
     `${this.formatLength(this.cursor.x)}, ${this.formatLength(this.cursor.y)} ${this.unitSymbol}|${this.message}|${this.zoom}`;
   hoverSnapshot = () =>
-    `${this.tool}|${this.arrayFollowing}|${this.arrayCenterPicking}|${this.objectPicker}|${this.placingPivot}|${this.hoverHandle}|${this.gesture?.kind ?? ""}`;
+    `${this.tool}|${this.segmentMode && !!this.segmentHover}|${this.arrayFollowing}|${this.arrayCenterPicking}|${this.calibrationPicking}|${this.objectPicker}|${this.placingPivot}|${this.hoverHandle}|${this.gesture?.kind ?? ""}`;
   private anchorAlt = false;
   private anchorPointer: Point = { x: 0, y: 0 };
   setAnchorModifier(alt: boolean) {
@@ -773,16 +1127,16 @@ export class Controller {
     const raw = this.anchorPointer;
     const hit = [...this.document.shapes.filter(s => !this.isHidden(s.id))]
       .reverse()
-      .find((s) => !isIndicator(s.kind) && s.kind !== "text" && s.kind !== "measurement" && hitTest(s, raw, 8 / this.zoom, this.units));
+      .find((s) => isOutlineKind(s.kind) && hitTest(s, raw, this.pick(8), this.units));
     let point: Point | null = null;
     if (hit)
-      insertAnchor(hit, raw, 8 / this.zoom, (p) => {
+      insertAnchor(hit, raw, this.pick(8), (p) => {
         point = p;
       });
     return point;
   }
   leavePointer() {
-    this.stitchHover = null;
+    this.stitch.hover = null;
     this.pointerInside = false;
     this.smartGuides = [];
     this.snapTarget = null;
@@ -794,7 +1148,7 @@ export class Controller {
     const source =
       this.propertySession?.next ??
       this.pendingDocument ??
-      this.stitchOriginal ??
+      this.stitch.original ??
       this.document;
     if (
       source !== this.dirtySource ||
@@ -875,7 +1229,7 @@ export class Controller {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       void recovery({
-        document: this.stitchOriginal ?? this.document,
+        document: this.stitch.original ?? this.document,
         name: this.name,
         time: Date.now(),
         collapsedGroupIds: [...this.collapsedGroups],
@@ -888,7 +1242,9 @@ export class Controller {
     if ((operation === "commit" || operation === "preview") && document && !this.canCommitFromView(document)) {
       throw Error("Edit source geometry on Model");
     }
-    if (this.transformTool || this.stitchMode || this.booleanOperation || this.array && operation !== "commit" && operation !== "preview") this.cancel();
+    // Undo, redo and load replace the document a tool session previews from, so they end it.
+    if (this.transformTool || this.stitchMode || this.booleanOperation ||
+        (this.array || this.offsetActive || this.alignActive || this.calibration) && operation !== "commit" && operation !== "preview") this.cancel();
     const run = async () => {
       if (!this.ready) return;
       this.busy = true;
@@ -899,7 +1255,7 @@ export class Controller {
           await this.core.request(operation, this.revision, document),
         );
         if (operation === "load") {
-          this.clipboardOrigin=crypto.randomUUID();
+          this.clipboardOrigin=createId();
           this.projectEpoch++;
           this.printLayoutActive = false;
         }
@@ -923,20 +1279,21 @@ export class Controller {
   stitchGeometry(shape: Shape, group: StitchGroup) {
     return computeStitches(shape, group, this.stitchGroups.map(g => g.id === group.id ? group : g));
   }
-  stitchTool: StitchTool | null = null;
+  /** Stitch mode and its current operation; reset rather than cleared, as it is read outside the mode. */
+  stitch: StitchSession = idleStitchSession();
+  get stitchMode() { return this.stitch.active; }
   stitchToolPending = false;
-  stitchOperationSelection: string[] = [];
   stitchSplitMethod: "all" | "junction" = "all";
-  get stitchToolInfo() { return stitchTools.find(t=>t.id===this.stitchTool); }
+  get stitchToolInfo() { return stitchTools.find(t=>t.id===this.stitch.tool); }
   get stitchOperationGroups() {
-    const doc=this.stitchOriginal ?? this.document;
-    return this.stitchOperationSelection.flatMap(id=>{const group=doc.stitchGroups?.find(g=>g.id===id);return group ? [group] : [];});
+    const doc=this.stitch.original ?? this.document;
+    return this.stitch.operationSelection.flatMap(id=>{const group=doc.stitchGroups?.find(g=>g.id===id);return group ? [group] : [];});
   }
   stitchToolReason(tool: StitchTool): string {
     if(this.busy || this.stitchToolPending) return "Wait for the current operation.";
     if(this.selectionLocked) return "Unlock the selection first.";
-    const doc=this.stitchOriginal ?? this.document;
-    const ids=this.stitchTool && !["line","add","continue","convert"].includes(this.stitchTool) ? this.stitchOperationSelection : this.stitchSelected;
+    const doc=this.stitch.original ?? this.document;
+    const ids=this.stitch.tool && !["line","add","continue","convert"].includes(this.stitch.tool) ? this.stitch.operationSelection : this.stitchSelected;
     const selectedIds=new Set(ids);
     if(tool==="link")for(const link of doc.stitchLinks ?? [])if(link.members.some(id=>selectedIds.has(id)))link.members.forEach(id=>selectedIds.add(id));
     const groups=[...selectedIds].flatMap(id=>{const group=doc.stitchGroups?.find(g=>g.id===id);return group ? [group] : [];});
@@ -971,32 +1328,30 @@ export class Controller {
     }catch{return "Select at least two connected lines on the same piece, in connection order.";}
   }
   resetStitchOperation() {
-    if(this.stitchOriginal)this.document=this.stitchOriginal;
-    if(this.stitchOriginalSettings)this.stitchSettings={...this.stitchOriginalSettings};
+    if(this.stitch.original)this.document=this.stitch.original;
+    if(this.stitch.originalSettings)this.stitchSettings={...this.stitch.originalSettings};
     const ids=new Set(resolvedStitchGroups(this.document).map(g=>g.id));
-    const previousSelection=this.stitchOperationSelection.filter(id=>ids.has(id));
+    const previousSelection=this.stitch.operationSelection.filter(id=>ids.has(id));
     const currentSelection=this.stitchSelected.filter(id=>ids.has(id));
-    this.stitchSelected=this.stitchTool && ["link","unlink","merge","split","delete","transfer"].includes(this.stitchTool) ? previousSelection : currentSelection.length ? currentSelection : previousSelection;
-    this.stitchOperationSelection=[];this.stitchTool=null;
-    this.stitchDraft=null;this.stitchHover=null;this.stitchAbsorbed=[];
-    this.stitchTransferPlacement=null;this.editingStitchHoles=false;this.stitchHoleSelection=[];
-    this.addingStitchRun=false;this.stitchError="";this.smartGuides=[];this.snapTarget=null;
+    this.stitchSelected=this.stitch.tool && ["link","unlink","merge","split","delete","transfer"].includes(this.stitch.tool) ? previousSelection : currentSelection.length ? currentSelection : previousSelection;
+    Object.assign(this.stitch, idleStitchOperation());
+    this.smartGuides=[];this.snapTarget=null;
   }
   cancelStitchOperation() {
     if(this.busy || this.stitchToolPending)return;
     this.resetStitchOperation();this.notify();
   }
   async activateStitchTool(tool: StitchTool) {
-    if(this.stitchTool===tool || this.stitchToolReason(tool))return;
+    if(this.stitch.tool===tool || this.stitchToolReason(tool))return;
     this.resetStitchOperation();
     // Recheck against committed state after dropping the previous preview.
     const reason=this.stitchToolReason(tool);
-    if(reason){this.stitchError=reason;this.notify();return;}
+    if(reason){this.stitch.error=reason;this.notify();return;}
     if(tool==="path"){await this.editStitchPath();return;}
-    this.stitchTool=tool;this.stitchOperationSelection=[...this.stitchSelected];
+    this.stitch.tool=tool;this.stitch.operationSelection=[...this.stitchSelected];
     this.stitchSplitMethod="all";
     this.stitchSplitJunction=this.stitchOperationGroups[0]?.closed ? 0 : 1;
-    if(tool==="add")this.addingStitchRun=true;
+    if(tool==="add")this.stitch.addingRun=true;
     if(tool==="transfer")this.beginStitchTransfer();
     else if(tool==="continue"){this.stitchToolPending=true;await this.continueStitchRun();this.stitchToolPending=false;}
     else if(tool==="convert"){this.stitchToolPending=true;await this.convertPathToStitch();this.stitchToolPending=false;}
@@ -1004,13 +1359,13 @@ export class Controller {
     this.notify();
   }
   async previewStitchOperation() {
-    const tool=this.stitchTool;
+    const tool=this.stitch.tool;
     if(!tool || !["link","unlink","merge","split","delete"].includes(tool) || this.busy || this.stitchToolPending)return;
-    this.document=this.stitchOriginal!;this.stitchSelected=[...this.stitchOperationSelection];this.stitchError="";
+    this.document=this.stitch.original!;this.stitchSelected=[...this.stitch.operationSelection];this.stitch.error="";
     const reason=this.stitchToolReason(tool);
-    if(reason){this.stitchError=reason;this.notify();return;}
+    if(reason){this.stitch.error=reason;this.notify();return;}
     if(tool==="split" && this.stitchSplitMethod==="junction") {
-      const group=this.stitchGroups.find(g=>g.id===this.stitchOperationSelection[0])!;
+      const group=this.stitchGroups.find(g=>g.id===this.stitch.operationSelection[0])!;
       this.stitchSplitJunction=Math.max(group.closed ? 0 : 1,Math.min(this.stitchSplitJunction,group.edges.length-1));
     }
     this.stitchToolPending=true;
@@ -1020,61 +1375,50 @@ export class Controller {
       else if(tool==="split")await this.splitStitches(this.stitchSplitMethod==="junction" ? this.stitchSplitJunction : undefined);
       else await this.deleteStitches();
     } catch(reason) {
-      this.document=this.stitchOriginal!;
-      this.stitchSelected=[...this.stitchOperationSelection];
-      this.stitchError=String(reason);
+      this.document=this.stitch.original!;
+      this.stitchSelected=[...this.stitch.operationSelection];
+      this.stitch.error=String(reason);
     } finally {this.stitchToolPending=false;this.notify();}
   }
   focusStitchLine(id: string) {
     if(this.busy || this.stitchToolPending)return;
     this.resetStitchOperation();
     if(resolvedStitchGroups(this.document).some(g=>g.id===id)) {
-      this.stitchTool="line";this.stitchSelected=[id];
+      this.stitch.tool="line";this.stitchSelected=[id];
     }
     this.notify();
   }
   get canApplyStitchTool() {
-    return !!this.stitchTool && !this.busy && !this.stitchToolPending && !this.stitchError && (!this.stitchTransferPlacement || this.stitchTransferPlacement.phase==="placed" && this.stitchTransferPreview.transfers.length>0);
+    return !!this.stitch.tool && !this.busy && !this.stitchToolPending && !this.stitch.error && (!this.stitch.transferPlacement || this.stitch.transferPlacement.phase==="placed" && this.stitchTransferPreview.transfers.length>0);
   }
-  stitchOriginal: Doc | null = null;
-  stitchOriginalSettings: StitchSettings | null = null;
-  stitchMode = false;
-  editingStitchHoles = false;
   stitchHoleNumber = 1;
   stitchHoleNumbers: number[] = [1];
-  addingStitchRun = false;
   stitchTransferHighlight: string | null = null;
-  stitchHoleSelection: { groupId:string; number:number }[] = [];
-  stitchTransferPlacement: { placementId:string; groupIds:string[]; center:Point; angle:number; rawAngle:number; phase?:"hover"|"placed" } | null = null;
   stitchSplitJunction = 1;
   stitchSelected: string[] = [];
   stitchSettings: StitchSettings = { ...defaultStitchSettings };
-  stitchDraft: StitchGroup | null = null;
-  stitchHover: StitchGroup | null = null;
-  stitchAbsorbed: string[] = [];
   updateStitchHover() {
-    if (!this.stitchTool || !["line","add"].includes(this.stitchTool)) {this.stitchHover=null;return;}
-    if (this.stitchDraft) {
-      this.stitchHover = null;
+    if (!this.stitch.tool || !["line","add"].includes(this.stitch.tool)) {this.stitch.hover=null;return;}
+    if (this.stitch.draft) {
+      this.stitch.hover = null;
       return;
     }
-    this.stitchAbsorbed = [];
-    if (this.stitchTransferPlacement) return;
+    this.stitch.absorbed = [];
+    if (this.stitch.transferPlacement) return;
     const target = this.stitchTarget(this.anchorPointer);
-    this.stitchHover = target;
+    this.stitch.hover = target;
     if (target?.id === "preview") {
       try {
         const result = this.stitchPlacement(target, this.drawingShift);
-        this.stitchHover = { ...result.next, id: "preview" };
-        this.stitchAbsorbed = result.absorbed;
-        this.stitchError = "";
+        this.stitch.hover = { ...result.next, id: "preview" };
+        this.stitch.absorbed = result.absorbed;
+        this.stitch.error = "";
       } catch (error) {
-        this.stitchHover = null;
-        this.stitchError = String(error);
+        this.stitch.hover = null;
+        this.stitch.error = String(error);
       }
     }
   }
-  stitchError = "";
   updateStitchTransferHighlight(raw: Point) {
     this.stitchTransferHighlight=null;
     if(!this.stitchMode && !this.measurementsVisible)return;
@@ -1083,25 +1427,25 @@ export class Controller {
       if(!ids.has(group.id))continue;
       const shape=this.document.shapes.find(s=>s.id===group.shapeId);
       if(!shape || this.isHidden(shape.id))continue;
-      try {const holes=this.stitchGeometry(shape,group).holes,p=holes[Math.floor(holes.length/2)]?.point;if(p && distance(raw,{x:p.x+10/this.zoom,y:p.y+12/this.zoom})<10/this.zoom)this.stitchTransferHighlight=group.id;}catch{continue;}
+      try {const holes=this.stitchGeometry(shape,group).holes,p=holes[Math.floor(holes.length/2)]?.point;if(p && distance(raw,{x:p.x+10/this.zoom,y:p.y+12/this.zoom})<this.pick(10))this.stitchTransferHighlight=group.id;}catch{continue;}
     }
   }
   get selectedStitchLines() { return resolvedStitchGroups(this.document).filter(g=>this.stitchSelected.includes(g.id)); }
   get selectedTransfer() { return this.document.stitchTransfers?.find(t=>this.stitchSelected.includes(t.id)); }
   get transferStitchReason() {
     if (!this.stitchSelected.length) return "Select the stitch lines to transfer.";
-    if (this.editingStitchHoles) return "Select stitch lines rather than individual holes.";
+    if (this.stitch.editingHoles) return "Select stitch lines rather than individual holes.";
     if (this.stitchSelected.some(id=>!this.stitchGroups.some(g=>g.id===id))) return "Detach linked transfers before transferring them again.";
 
     return "";
   }
   beginStitchTransfer() {
-    if (this.transferStitchReason || this.busy || this.stitchDraft || this.stitchError) return;
-    this.stitchTool="transfer";
-    this.stitchOperationSelection=[...this.stitchSelected];
-    this.editingStitchHoles=false; this.addingStitchRun=false;
-    this.stitchTransferPlacement={placementId:crypto.randomUUID(),groupIds:[...this.stitchSelected],center:{...this.anchorPointer},angle:0,rawAngle:0,phase:"hover"};
-    this.stitchHover=null; this.stitchError=""; this.notify();
+    if (this.transferStitchReason || this.busy || this.stitch.draft || this.stitch.error) return;
+    this.stitch.tool="transfer";
+    this.stitch.operationSelection=[...this.stitchSelected];
+    this.stitch.editingHoles=false; this.stitch.addingRun=false;
+    this.stitch.transferPlacement={placementId:createId(),groupIds:[...this.stitchSelected],center:{...this.anchorPointer},angle:0,rawAngle:0,phase:"hover"};
+    this.stitch.hover=null; this.stitch.error=""; this.notify();
   }
   get transferSourceCenter(): Point {
     const ids=new Set(this.selectedTransferSources.map(s=>s.id));
@@ -1109,11 +1453,11 @@ export class Controller {
     return {x:box.x+box.width/2,y:box.y+box.height/2};
   }
   get selectedTransferSources(): Shape[] {
-    const ids=new Set((this.stitchTransferPlacement?.groupIds ?? []).map(id=>this.stitchGroups.find(g=>g.id===id)).filter((g): g is StitchGroup=>!!g).map(g=>stitchPiece(this.document,g).id));
+    const ids=new Set((this.stitch.transferPlacement?.groupIds ?? []).map(id=>this.stitchGroups.find(g=>g.id===id)).filter((g): g is StitchGroup=>!!g).map(g=>stitchPiece(this.document,g).id));
     return this.document.shapes.filter(s=>ids.has(s.id));
   }
   get stitchTransferGhosts(): Shape[] {
-    const placement=this.stitchTransferPlacement;
+    const placement=this.stitch.transferPlacement;
     if(!placement)return [];
     const center=this.transferSourceCenter,angle=placement.angle*Math.PI/180,c=Math.cos(angle),sn=Math.sin(angle);
     const matrix={a:c,b:sn,c:-sn,d:c,e:placement.center.x-c*center.x+sn*center.y,f:placement.center.y-sn*center.x-c*center.y};
@@ -1122,40 +1466,40 @@ export class Controller {
   get stitchTransferGhost(): Shape | null { return this.stitchTransferGhosts[0] ?? null; }
   updateStitchTransfer(raw: Point,alt=false) {
     this.queuedTransferPointer=null;
-    const placement=this.stitchTransferPlacement;
+    const placement=this.stitch.transferPlacement;
     if (!placement) return;
     placement.center={...raw};
     this.smartGuides=[];this.snapTarget=null;
     if (!alt) {
       const ghosts=this.stitchTransferGhosts;
-      const result=snapRigidMove([...this.document.shapes.filter(s=>!this.selectedTransferSources.some(source=>source.id===s.id) && !s.stitchParentId && !this.isHidden(s.id)),...ghosts],ghosts.map(s=>s.id),{x:0,y:0},{grid:this.grid,objects:this.objects,gridSize:this.gridSize,tolerance:8/this.zoom,guides:this.document.guides});
+      const result=snapRigidMove([...this.document.shapes.filter(s=>!this.selectedTransferSources.some(source=>source.id===s.id) && !s.stitchParentId && !this.isHidden(s.id)),...ghosts],ghosts.map(s=>s.id),{x:0,y:0},{grid:this.grid,objects:this.objects,gridSize:this.gridSize,tolerance:this.pick(8),guides:this.document.guides});
       placement.center={x:placement.center.x+result.delta.x,y:placement.center.y+result.delta.y};
       this.smartGuides=result.guides;
       if ("target" in result) this.snapTarget=result.target!;
     }
-    this.stitchError=""; this.notify();
+    this.stitch.error=""; this.notify();
   }
   private transferPreviewCache: {doc:Doc;key:string;value:ReturnType<Controller["computeTransferPreview"]>} | null=null;
   private transferRenderCache: {doc:Doc;preview:ReturnType<Controller["computeTransferPreview"]>;value:Doc} | null=null;
   get stitchTransferPreview() {
-    const p=this.stitchTransferPlacement;
+    const p=this.stitch.transferPlacement;
     const key=p ? JSON.stringify([p.placementId,p.groupIds,p.center.x,p.center.y,p.angle]) : "";
     if(this.transferPreviewCache?.doc===this.document && this.transferPreviewCache.key===key)return this.transferPreviewCache.value;
     const value=this.computeTransferPreview();this.transferPreviewCache={doc:this.document,key,value};return value;
   }
   get stitchTransferRenderDocument():Doc {
-    if(!this.stitchTransferPlacement)return this.preview ?? this.document;
+    if(!this.stitch.transferPlacement)return this.preview ?? this.document;
     const preview=this.stitchTransferPreview;
     if(this.transferRenderCache?.doc===this.document && this.transferRenderCache.preview===preview)return this.transferRenderCache.value;
     const value={...this.document,stitchTransfers:[...(this.document.stitchTransfers ?? []),...preview.transfers]};
     shareReceivingGeometry(this.document,value,preview.transfers);
     this.transferRenderCache={doc:this.document,preview,value};return value;
   }
-  private queuedTransferPointer: {placement:NonNullable<Controller["stitchTransferPlacement"]>;point:Point;alt:boolean}|null=null;
+  private queuedTransferPointer: {placement:NonNullable<StitchSession["transferPlacement"]>;point:Point;alt:boolean}|null=null;
   private transferPointerFrame=false;
   queueStitchTransferPointer(point:Point,alt:boolean) {
-    if(!this.stitchTransferPlacement || this.stitchTransferPlacement.phase==="placed")return;
-    this.queuedTransferPointer={placement:this.stitchTransferPlacement,point,alt};
+    if(!this.stitch.transferPlacement || this.stitch.transferPlacement.phase==="placed")return;
+    this.queuedTransferPointer={placement:this.stitch.transferPlacement,point,alt};
     if(this.transferPointerFrame)return;
     if(typeof requestAnimationFrame==="undefined"){this.flushTransferPointer();return;}
     this.transferPointerFrame=true;
@@ -1163,16 +1507,16 @@ export class Controller {
   }
   private flushTransferPointer() {
     const pending=this.queuedTransferPointer;this.queuedTransferPointer=null;
-    if(pending?.placement===this.stitchTransferPlacement && pending?.placement.phase!=="placed")this.updateStitchTransfer(pending.point,pending.alt);
+    if(pending?.placement===this.stitch.transferPlacement && pending?.placement.phase!=="placed")this.updateStitchTransfer(pending.point,pending.alt);
   }
   private transferGroupCenter(groupId:string): Point {
-    const placement=this.stitchTransferPlacement!,pivot=this.transferSourceCenter;
+    const placement=this.stitch.transferPlacement!,pivot=this.transferSourceCenter;
     const source=pieceFrame(stitchPiece(this.document,this.stitchGroups.find(g=>g.id===groupId)!)).center;
     const a=placement.angle*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),dx=source.x-pivot.x,dy=source.y-pivot.y;
     return {x:placement.center.x+c*dx-sn*dy,y:placement.center.y+sn*dx+c*dy};
   }
   private computeTransferPreview() {
-    const placement=this.stitchTransferPlacement;
+    const placement=this.stitch.transferPlacement;
     if (!placement) return {transfers:[] as StitchTransfer[],results:[] as ReturnType<typeof receivingStitches>[],skipped:[] as string[]};
     const transfers:StitchTransfer[]=[],results:ReturnType<typeof receivingStitches>[]=[],skipped:string[]=[];
     const sourceIds=new Set(this.selectedTransferSources.map(s=>s.id)),box=bounds(this.stitchTransferGhosts);
@@ -1196,17 +1540,17 @@ export class Controller {
   }
   async placeStitchTransfer() {
     this.flushTransferPointer();
-    if (!this.stitchTransferPlacement || this.busy) return;
-    if(this.stitchTransferPlacement.phase!=="placed"){this.message="Left-click to place the preview first.";this.notify();return;}
+    if (!this.stitch.transferPlacement || this.busy) return;
+    if(this.stitch.transferPlacement.phase!=="placed"){this.message="Left-click to place the preview first.";this.notify();return;}
     const preview=this.stitchTransferPreview;
-    if (!preview.transfers.length) { this.stitchError=preview.skipped.join("; ") || "No receiving piece contains the selected stitching. Move the preview onto an unlocked closed piece.";this.notify();return; }
-    const placement=this.stitchTransferPlacement;
+    if (!preview.transfers.length) { this.stitch.error=preview.skipped.join("; ") || "No receiving piece contains the selected stitching. Move the preview onto an unlocked closed piece.";this.notify();return; }
+    const placement=this.stitch.transferPlacement;
     const next={...this.document,stitchTransfers:[...(this.document.stitchTransfers ?? []),...preview.transfers]};
-    const before=this.document,baseline=this.stitchOriginal,originalSettings=this.stitchOriginalSettings;
+    const before=this.document,baseline=this.stitch.original,originalSettings=this.stitch.originalSettings;
     if (!(await this.commit(next))) return;
-    this.stitchTransferPlacement=null;
+    this.stitch.transferPlacement=null;
     await this.applyStitch();
-    if(this.stitchError) {this.document=before;this.stitchOriginal=baseline;this.stitchOriginalSettings=originalSettings;this.stitchSelected=[...placement.groupIds];this.stitchTransferPlacement=placement;this.stitchTool="transfer";this.notify();return;}
+    if(this.stitch.error) {this.document=before;this.stitch.original=baseline;this.stitch.originalSettings=originalSettings;this.stitchSelected=[...placement.groupIds];this.stitch.transferPlacement=placement;this.stitch.tool="transfer";this.notify();return;}
     this.stitchSelected=[...placement.groupIds];
     const names=[...new Set(preview.results.map(r=>r.target.name))];
     this.message=`Transferred stitching to ${names.join(", ")}.${preview.skipped.length ? ` Skipped: ${preview.skipped.join("; ")}.` : ""}`;
@@ -1215,23 +1559,27 @@ export class Controller {
   async removeStitchTransfer(id: string,detach=false) {
     const transfer=this.document.stitchTransfers?.find(t=>t.id===id);
     if(!transfer || this.busy || this.isLocked(transfer.targetId))return;
-    if(this.stitchMode && !this.stitchTool)this.stitchTool="line";
+    if(this.stitchMode && !this.stitch.tool)this.stitch.tool="line";
     try {
       const data=detach ? detachTransfer(this.document,transfer) : {shapes:[],groups:[]};
       if(await this.commit({...this.document,shapes:[...this.document.shapes,...data.shapes],objectTree:[...this.tree,...data.shapes.map(shape=>({kind:"object" as const,id:shape.id}))],stitchTransfers:this.document.stitchTransfers?.filter(t=>t.id!==id),stitchGroups:[...this.stitchGroups,...data.groups]})) this.stitchSelected=data.groups.map(g=>g.id);
-    } catch(reason) {this.stitchError=String(reason);}
+    } catch(reason) {this.stitch.error=String(reason);}
     this.notify();
   }
   async editStitchPath() {
     const group=this.stitchGroups.find(g=>g.id===this.stitchSelected[0]);
     const shape=this.document.shapes.find(s=>s.id===group?.shapeId);
-    if(!shape?.stitchOnly || this.busy || this.stitchError)return;
+    if(!shape?.stitchOnly || this.busy || this.stitch.error)return;
     this.cancel();this.selected=[shape.id];this.notify();
+  }
+  /** Leave hole editing and show the settings of the selected line again. */
+  stopEditingStitchHoles() {
+    this.stitch.editingHoles=false;this.stitch.holeSelection=[];this.notify();
   }
   escapeStitch() {
     if(this.busy || this.stitchToolPending)return;
-    if(this.editingStitchHoles){this.editingStitchHoles=false;this.stitchHoleSelection=[];this.notify();return;}
-    if(this.stitchTool || this.stitchTransferPlacement){this.cancelStitchOperation();return;}
+    if(this.stitch.editingHoles){this.stopEditingStitchHoles();return;}
+    if(this.stitch.tool || this.stitch.transferPlacement){this.cancelStitchOperation();return;}
     this.cancel();this.notify();
   }
   validateRunHoles(groups: StitchGroup[]) {
@@ -1239,26 +1587,26 @@ export class Controller {
   }
   async continueStitchRun() {
     const previous = this.stitchGroups.find(g => g.id === this.stitchSelected[0]);
-    if (!previous || previous.holes || this.busy || this.stitchDraft) return;
-    const next: StitchGroup = { ...previous, id: crypto.randomUUID(), holeOverrides: undefined, closed: false, continuation: { previousId: previous.id, gap: previous.settings.spacing }, settings: { ...previous.settings, holeCount: 1, alignment: "start", startClearance: 0, endClearance: 0 } };
+    if (!previous || previous.holes || this.busy || this.stitch.draft) return;
+    const next: StitchGroup = { ...previous, id: createId(), holeOverrides: undefined, closed: false, continuation: { previousId: previous.id, gap: previous.settings.spacing }, settings: { ...previous.settings, holeCount: 1, alignment: "start", startClearance: 0, endClearance: 0 } };
     try {
       if (await this.commit({ ...this.document, stitchGroups: [...this.stitchGroups,next] })) {
-        this.stitchSelected=[next.id]; this.stitchHoleNumber=1; this.stitchHoleNumbers=[1]; this.editingStitchHoles=false; this.addingStitchRun=false;
-        try {this.validateRunHoles(this.stitchGroups);}catch(reason){this.stitchError=String(reason);}
+        this.stitchSelected=[next.id]; this.stitchHoleNumber=1; this.stitchHoleNumbers=[1]; this.stitch.editingHoles=false; this.stitch.addingRun=false;
+        try {this.validateRunHoles(this.stitchGroups);}catch(reason){this.stitch.error=String(reason);}
       }
-    } catch (error) { this.stitchError = String(error); }
+    } catch (error) { this.stitch.error = String(error); }
     this.notify();
   }
   setContinuationGap(gap: number) {
     const g = this.stitchGroups.find(g => g.id === this.stitchSelected[0]);
     if (!g?.continuation) return;
-    if (!Number.isFinite(gap) || gap <= 0) { this.stitchError = "Gap to next hole must be positive."; this.notify(); return; }
+    if (!Number.isFinite(gap) || gap <= 0) { this.stitch.error = "Gap to next hole must be positive."; this.notify(); return; }
     const next = { ...g, continuation: { ...g.continuation, gap } };
     try {
       this.validateRunHoles(this.stitchGroups.map(p => p.id === g.id ? next : p));
       void this.commit({ ...this.document, stitchGroups: this.stitchGroups.map(p => p.id === g.id ? next : p) });
-      this.stitchError = "";
-    } catch (error) { this.stitchError = String(error); }
+      this.stitch.error = "";
+    } catch (error) { this.stitch.error = String(error); }
     this.notify();
   }
   get convertiblePath() {
@@ -1272,16 +1620,16 @@ export class Controller {
   }
   async convertPathToStitch() {
     const shape = this.convertiblePath;
-    if (!this.stitchMode || !shape || this.busy || this.stitchDraft) return;
+    if (!this.stitchMode || !shape || this.busy || this.stitch.draft) return;
     if (this.stitchGroups.some((g) => g.shapeId === shape.id)) {
-      this.stitchError =
+      this.stitch.error =
         "Remove existing stitching before converting this path.";
       this.notify();
       return;
     }
     try {
       const group: StitchGroup = {
-        id: crypto.randomUUID(),
+        id: createId(),
         shapeId: shape.id,
         edges: stitchEdges(shape).map((e) => e.key),
         side: 1,
@@ -1298,20 +1646,20 @@ export class Controller {
       });
       if (ok) {
         this.stitchSelected = [group.id];
-        this.stitchHover = null;
-        this.stitchError = "";
+        this.stitch.hover = null;
+        this.stitch.error = "";
       }
     } catch (error) {
-      this.stitchError = String(error);
+      this.stitch.error = String(error);
     }
     this.notify();
   }
-  private trimOwners = new Map<string, string>();
-  private numericTransformBasis: { document: Doc; values: { x: number; y: number; angle: number; sx: number; sy: number }; pivot: Point; angle: number } | null = null;
+
+
   pivotMode: PivotMode = "bounding-box";
   objectPicker = false;
   toggleObjectPicker() {
-    if (this.busy || this.objectPicker && this.toolSelectionError) return;
+    if (this.busy || this.segmentTransform || this.objectPicker && this.toolSelectionError) return;
     this.cancelPivotPlacement();
     this.objectPicker = !this.objectPicker;
     this.placingPivot = false;
@@ -1324,6 +1672,22 @@ export class Controller {
     if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) this.transformPivot = point;
   }
   private toolSelection: { ids: string[]; groups: string[] } | null = null;
+  /** Start a select-based tool from a clean state with the current selection as its targets. */
+  private beginToolSession() {
+    this.cancel();
+    this.tool = "select";
+    this.mode = "select";
+    this.beginToolSelection();
+  }
+  /** Topmost visible object at a point, on its outline or, with `inside`, within it. */
+  private visibleObjectAt(raw: Point, inside: boolean) {
+    return [...this.document.shapes].reverse().find(s => !this.isHidden(s.id) && (hitTest(s, raw, this.pick(8), this.units) || inside && contains(s, raw)));
+  }
+  /** Objects a tool preview adds, without their stitching shapes. */
+  private addedObjectIds(next: Doc) {
+    const existing = new Set(this.document.shapes.map(s => s.id));
+    return next.shapes.filter(s => !s.stitchParentId && !existing.has(s.id)).map(s => s.id);
+  }
   private beginToolSelection() {
     this.toolSelection = { ids: [...this.selected], groups: [...this.selectedGroups] };
   }
@@ -1331,7 +1695,7 @@ export class Controller {
     if (!this.selected.length) return "Choose at least one object.";
     if (this.selected.some(id => this.isHidden(id) || this.isLocked(id))) return "Choose visible, unlocked objects.";
     if (this.transformTool === "corner" && this.active.some(s => !cornerPoints(s).length)) return "Choose objects with editable corners.";
-    if (this.trimMode && !this.booleanOperation && this.active.some(s => isIndicator(s.kind) || s.kind === "text" || s.kind === "measurement")) return "Choose trimmable outlines.";
+    if (this.trimMode && !this.booleanOperation && this.active.some(s => !isOutlineKind(s.kind))) return "Choose trimmable outlines.";
     return "";
   }
   pickToolObject(id: string, shift = false) {
@@ -1339,8 +1703,8 @@ export class Controller {
   }
   setToolSelection(ids: string[], groups: string[] = []) {
     if (!this.objectPicker || this.busy) return;
-    const previous = this.transformDraft ?? this.trimDraft ?? this.preview;
-    this.numericTransformBasis = null;
+    const previous = this.transform?.draft ?? this.trim?.draft ?? this.preview;
+    if (this.transform) this.transform.numericBasis = null;
     const oldIds = new Set(this.selected);
     this.selectedGroups = groups;
     this.selected = [...new Set(ids)];
@@ -1348,20 +1712,20 @@ export class Controller {
     this.queuedPreview = null;
     this.previewId++;
     this.preview = null;
-    this.transformDraft = null;
-    this.trimDraft = null;
-    this.trimHighlight = null;
+    if (this.transform) this.transform.draft = null;
+    if (this.trim) { this.trim.draft = null; this.trim.highlight = null; }
     this.transformError = "";
     this.selectedCorner = null;
     this.cornerStyleOverride = null;
     this.bulkCornerStyleOverride = null;
     if (this.array) { this.refreshArray(); }
     else if (this.offsetActive) this.refreshOffset();
-    else if (this.transformTool && this.transformTool !== "corner") {
+    else if (this.alignActive) this.refreshAlign();
+    else if (this.transform && this.transform.tool !== "corner") {
       if (!oldIds.size) this.centerAutomaticPivot();
       const values = { ...this.transformValues };
       const pivot = { ...this.transformPivot };
-      this.transformOriginal = this.document;
+      this.transform.original = this.document;
       this.transformValues = { x: 0, y: 0, angle: 0, sx: 1, sy: 1 };
       this.setTransformValues(values);
       this.transformPivot = pivot;
@@ -1374,18 +1738,19 @@ export class Controller {
     } else if (previous) {
       const ids = new Set(this.selected);
       const next = reconcileStitches({...this.document, shapes: this.document.shapes.flatMap(shape =>
-        ids.has(shape.id) && oldIds.has(shape.id) ? previous.shapes.filter(part => part.id === shape.id || this.trimOwners.get(part.id) === shape.id) : [shape])}, this.document);
-      if (this.trimMode) this.trimDraft = next;
-      else this.transformDraft = next;
+        ids.has(shape.id) && oldIds.has(shape.id) ? previous.shapes.filter(part => part.id === shape.id || this.trim?.owners.get(part.id) === shape.id) : [shape])}, this.document);
+      if (this.trim) this.trim.draft = next;
+      else if (this.transform) this.transform.draft = next;
       this.preview = next;
     }
     this.centerAutomaticPivot();
-    if (this.preview && this.transformTool && !["mirror","corner"].includes(this.transformTool))
-      this.numericTransformBasis = { document: this.preview, values: {...this.transformValues}, pivot: {...this.transformPivot}, angle: this.transformAngle };
+    if (this.preview && this.transform && !["mirror","corner"].includes(this.transform.tool))
+      this.transform.numericBasis = { document: this.preview, values: {...this.transformValues}, pivot: {...this.transformPivot}, angle: this.transformAngle };
     this.notify();
   }
   get selectionToolsAvailable() {
     return (
+      !this.segmentTransform &&
       !!this.selected.length &&
       !this.pending.length &&
       !this.drawingDown &&
@@ -1396,24 +1761,20 @@ export class Controller {
   }
   get canStitch() {
     return (
-      this.ready && !this.busy && !this.fileBusy && !this.selectionLocked &&
+      !this.segmentTransform && this.ready && this.toolIdle && !this.fileBusy && !this.selectionLocked &&
       (!this.selected.length ||
         this.active.some((shape) => stitchEdges(shape).length > 0))
     );
   }
   activateStitch() {
-    if (this.stitchMode) {if(!this.stitchTool)void this.activateStitchTool("line");return;}
+    if (this.stitchMode) {if(!this.stitch.tool)void this.activateStitchTool("line");return;}
+    if (this.deferUntilSettled(() => this.activateStitch())) return;
     if (!this.canStitch) return;
     this.cancel();
     this.tool = "select";
     this.mode = "select";
-    this.editingStitchHoles = false;
-    this.stitchHoleSelection=[];this.stitchHoleNumbers=[1];this.stitchTransferHighlight=null;
-    this.stitchOriginal = this.document;
-    this.stitchOriginalSettings = { ...this.stitchSettings };
-    this.stitchMode = true;
-    this.stitchTool = "line";
-    this.stitchOperationSelection=[];
+    this.stitchHoleNumbers=[1];
+    this.stitch = { ...idleStitchSession(), active: true, original: this.document, originalSettings: { ...this.stitchSettings }, tool: "line" };
     this.stitchSelected = [];
     this.notify();
   }
@@ -1421,7 +1782,7 @@ export class Controller {
     return this.document.stitchGroups ?? [];
   }
   stitchLineAt(raw: Point): StitchGroup | null {
-    let closest = 8 / this.zoom,
+    let closest = this.pick(8),
       target: StitchGroup | null = null;
     for (const group of resolvedStitchGroups(this.document)) {
       const shape = this.document.shapes.find((s) => s.id === group.shapeId);
@@ -1431,7 +1792,7 @@ export class Controller {
         const pick = group;
         for (const [index,hole] of geometry.holes.entries()) {
           const d=distance(raw,hole.point);
-          if(hitStitchHole(group,index,hole,raw,8/this.zoom) && d<closest+Math.max(holeMark(holeAppearance(group,index)).width,holeMark(holeAppearance(group,index)).height)/2){target=pick;closest=Math.min(closest,d);}
+          if(hitStitchHole(group,index,hole,raw,this.pick(8)) && d<closest+Math.max(holeMark(holeAppearance(group,index)).width,holeMark(holeAppearance(group,index)).height)/2){target=pick;closest=Math.min(closest,d);}
         }
         for (let i = 1; i < points.length; i++) {
           const d = distanceToSegment(raw, points[i - 1], points[i]);
@@ -1448,9 +1809,9 @@ export class Controller {
   }
   stitchTarget(raw: Point): StitchGroup | null {
     const line = this.stitchLineAt(raw);
-    if (line && !this.addingStitchRun) return line;
-    const freeSection=this.stitchTool==="line";
-    let best = 24 / this.zoom,
+    if (line && !this.stitch.addingRun) return line;
+    const freeSection=this.stitch.tool==="line";
+    let best = this.pick(24),
       target: StitchGroup | null = null;
     for (const s of this.document.shapes.filter((s) =>
       !this.isHidden(s.id) && !this.isLocked(s.id),
@@ -1466,10 +1827,10 @@ export class Controller {
             (g) => g.shapeId === s.id && g.edges.includes(edge.key),
           );
           let occupied: StitchGroup | undefined;
-          if(freeSection && !this.addingStitchRun)occupied=this.stitchGroups.filter(g=>g.shapeId===s.id && g.edges.includes(edge.key)).find(g=>{
-            try {const points=this.stitchGeometry(s,g).points;return points.slice(1).some((b,index)=>{const a=points[index],dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy,t=((raw.x-a.x)*dx+(raw.y-a.y)*dy)/(length || 1);return length>1e-12 && t>=0 && t<=1 && distanceToSegment(raw,a,b)<=24/this.zoom;});}catch{return true;}
+          if(freeSection && !this.stitch.addingRun)occupied=this.stitchGroups.filter(g=>g.shapeId===s.id && g.edges.includes(edge.key)).find(g=>{
+            try {const points=this.stitchGeometry(s,g).points;return points.slice(1).some((b,index)=>{const a=points[index],dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy,t=((raw.x-a.x)*dx+(raw.y-a.y)*dy)/(length || 1);return length>1e-12 && t>=0 && t<=1 && distanceToSegment(raw,a,b)<=this.pick(24);});}catch{return true;}
           });
-          target = occupied ?? (this.addingStitchRun || freeSection ? undefined : existing) ?? {
+          target = occupied ?? (this.stitch.addingRun || freeSection ? undefined : existing) ?? {
             id: "preview",
             shapeId: s.id,
             edges: [edge.key],
@@ -1481,7 +1842,7 @@ export class Controller {
                     ? 1
                     : -1,
                 ),
-            settings: { ...this.stitchSettings, ...(this.addingStitchRun || existing ? { holeCount: 1, alignment: "start" as const } : {}) },
+            settings: { ...this.stitchSettings, ...(this.stitch.addingRun || existing ? { holeCount: 1, alignment: "start" as const } : {}) },
             closed: stitchClosed(s) && stitchEdges(s).length === 1,
           };
         }
@@ -1489,10 +1850,10 @@ export class Controller {
     return target;
   }
   stitchPlacement(target: StitchGroup, shift: boolean) {
-    let next: StitchGroup = { ...target, id: crypto.randomUUID() };
+    let next: StitchGroup = { ...target, id: createId() };
     let absorbed: string[] = [];
     const onOccupiedEdge=this.stitchGroups.some(g=>g.shapeId===target.shapeId && g.edges.some(e=>target.edges.includes(e)));
-    if (this.addingStitchRun || onOccupiedEdge) {
+    if (this.stitch.addingRun || onOccupiedEdge) {
       const shape = this.document.shapes.find(s => s.id === next.shapeId)!;
       const path = computeStitches(shape,{...next,settings:{...next.settings,holeCount:undefined,startClearance:0,endClearance:0}}).points;
       let traversed = 0, best = Infinity, start = 0;
@@ -1579,34 +1940,34 @@ export class Controller {
   stitchClick(raw: Point,shift: boolean,alt=false,ctrl=false) {
     this.anchorPointer={...raw};
     if(this.busy || this.stitchToolPending)return;
-    const tool=this.stitchTool;
+    const tool=this.stitch.tool;
     if(tool && ["link","unlink","merge","split","delete"].includes(tool)) {
-      this.document=this.stitchOriginal!;this.stitchSelected=[...this.stitchOperationSelection];
+      this.document=this.stitch.original!;this.stitchSelected=[...this.stitch.operationSelection];
       if(alt)this.stitchLineClick(raw,shift,true,false);
       else {
         const hit=this.stitchLineAt(raw);
         if(hit)this.stitchSelected=shift ? (this.stitchSelected.includes(hit.id) ? this.stitchSelected.filter(id=>id!==hit.id) : [...this.stitchSelected,hit.id]) : [hit.id];
       }
-      this.stitchOperationSelection=[...this.stitchSelected];
+      this.stitch.operationSelection=[...this.stitchSelected];
       void this.previewStitchOperation();return;
     }
     if(tool==="continue" || tool==="convert")return;
-    if(!tool)this.stitchTool="line";
+    if(!tool)this.stitch.tool="line";
     this.stitchLineClick(raw,shift,alt,ctrl);
   }
   private stitchLineClick(raw: Point,shift: boolean,alt=false,ctrl=false) {
-    if (this.stitchTransferPlacement) { this.updateStitchTransfer(raw,alt);this.stitchTransferPlacement.phase="placed";this.notify();return; }
-    if (this.stitchDraft) { this.stitchError="Apply or cancel invalid settings before changing selection.";this.notify();return; }
+    if (this.stitch.transferPlacement) { this.updateStitchTransfer(raw,alt);this.stitch.transferPlacement.phase="placed";this.notify();return; }
+    if (this.stitch.draft) { this.stitch.error="Apply or cancel invalid settings before changing selection.";this.notify();return; }
     if (alt) {
       const hit=this.stitchLineAt(raw);
-      const piece=hit ? (this.document.stitchTransfers?.find(t=>t.id===hit.id) ? this.document.shapes.find(s=>s.id===hit.shapeId) : stitchPiece(this.document,hit)) : [...this.document.shapes].reverse().find(s=>!s.stitchParentId && !this.isHidden(s.id) && !this.isLocked(s.id) && (hitTest(s,raw,8/this.zoom,this.units) || (stitchClosed(s) && materialContains(s,raw))));
+      const piece=hit ? (this.document.stitchTransfers?.find(t=>t.id===hit.id) ? this.document.shapes.find(s=>s.id===hit.shapeId) : stitchPiece(this.document,hit)) : [...this.document.shapes].reverse().find(s=>!s.stitchParentId && !this.isHidden(s.id) && !this.isLocked(s.id) && (hitTest(s,raw,this.pick(8),this.units) || (stitchClosed(s) && materialContains(s,raw))));
       if(piece) {
         const ids=resolvedStitchGroups(this.document).filter(g=>{
           const shape=this.document.shapes.find(s=>s.id===g.shapeId)!;
           return (shape.id===piece.id || shape.stitchParentId===piece.id) && !this.isHidden(shape.id) && !this.isLocked(shape.id);
         }).map(g=>g.id);
         this.stitchSelected=shift ? [...new Set([...this.stitchSelected,...ids])] : ids;
-        this.editingStitchHoles=false;this.stitchHoleSelection=[];
+        this.stitch.editingHoles=false;this.stitch.holeSelection=[];
       }
       this.notify();return;
     }
@@ -1616,22 +1977,22 @@ export class Controller {
 
         const shape=this.document.shapes.find(s=>s.id===group.shapeId)!;
         if(this.isHidden(shape.id)||this.isLocked(shape.id))continue;
-        try {this.stitchGeometry(shape,group).holes.forEach((hole,index)=>{const d=distance(raw,hole.point);if(hitStitchHole(group,index,hole,raw,10/this.zoom) && d<nearest){nearest=d;picked={groupId:group.id,number:index+1};}});}catch{continue;}
+        try {this.stitchGeometry(shape,group).holes.forEach((hole,index)=>{const d=distance(raw,hole.point);if(hitStitchHole(group,index,hole,raw,this.pick(10)) && d<nearest){nearest=d;picked={groupId:group.id,number:index+1};}});}catch{continue;}
       }
       if(picked && this.document.stitchTransfers?.some(t=>t.id===picked!.groupId)) {
-        this.stitchSelected=[picked.groupId];this.editingStitchHoles=false;this.stitchHoleSelection=[];this.message="This transferred hole follows its source. Detach to edit it independently.";
+        this.stitchSelected=[picked.groupId];this.stitch.editingHoles=false;this.stitch.holeSelection=[];this.message="This transferred hole follows its source. Detach to edit it independently.";
       } else if(picked) {
         const pickedHole=picked;
-        this.stitchHoleSelection=shift ? (this.stitchHoleSelection.some(h=>h.groupId===pickedHole.groupId && h.number===pickedHole.number) ? this.stitchHoleSelection.filter(h=>h.groupId!==pickedHole.groupId || h.number!==pickedHole.number) : [...this.stitchHoleSelection,pickedHole]) : [pickedHole];
-        this.editingStitchHoles=this.stitchHoleSelection.length>0;
-        this.stitchSelected=[...new Set(this.stitchHoleSelection.map(h=>h.groupId))];
-        this.stitchHoleNumber=picked.number;this.stitchHoleNumbers=this.stitchHoleSelection.filter(h=>h.groupId===pickedHole.groupId).map(h=>h.number);
+        this.stitch.holeSelection=shift ? (this.stitch.holeSelection.some(h=>h.groupId===pickedHole.groupId && h.number===pickedHole.number) ? this.stitch.holeSelection.filter(h=>h.groupId!==pickedHole.groupId || h.number!==pickedHole.number) : [...this.stitch.holeSelection,pickedHole]) : [pickedHole];
+        this.stitch.editingHoles=this.stitch.holeSelection.length>0;
+        this.stitchSelected=[...new Set(this.stitch.holeSelection.map(h=>h.groupId))];
+        this.stitchHoleNumber=picked.number;this.stitchHoleNumbers=this.stitch.holeSelection.filter(h=>h.groupId===pickedHole.groupId).map(h=>h.number);
       }
       this.notify();return;
     }
-    this.editingStitchHoles=false;this.stitchHoleSelection=[];
-    if (this.stitchDraft) {
-      this.stitchError =
+    this.stitch.editingHoles=false;this.stitch.holeSelection=[];
+    if (this.stitch.draft) {
+      this.stitch.error =
         "Apply or cancel settings before selecting another line.";
       this.notify();
       return;
@@ -1645,12 +2006,12 @@ export class Controller {
           ? this.stitchSelected.filter((id) => id !== target.id)
           : [...this.stitchSelected, target.id]
         : [target.id];
-      this.stitchError = "";
+      this.stitch.error = "";
       this.notify();
       return;
     }
     try {
-      const { next, absorbed } = this.stitchPlacement(target, shift && !this.addingStitchRun);
+      const { next, absorbed } = this.stitchPlacement(target, shift && !this.stitch.addingRun);
       this.validateRunHoles([...this.stitchGroups.filter(g => !absorbed.includes(g.id)),next]);
       void this.commit({
         ...this.document,
@@ -1661,35 +2022,35 @@ export class Controller {
       }).then((ok) => {
         if (ok) {
           this.stitchSelected = [next.id];
-          this.addingStitchRun = false;
-          this.stitchHover = null;
-          this.stitchAbsorbed = [];
+          this.stitch.addingRun = false;
+          this.stitch.hover = null;
+          this.stitch.absorbed = [];
         }
         this.notify();
       });
-      this.stitchError = "";
+      this.stitch.error = "";
     } catch (e) {
-      this.stitchError = String(e);
+      this.stitch.error = String(e);
       this.notify();
     }
   }
   setStitchSettings(settings: StitchSettings) {
-    this.stitchError = "";
+    this.stitch.error = "";
     const g = this.stitchGroups.find((g) => g.id === this.stitchSelected[0]);
-    if (g) { const placementChanged=["spacing","inset","alignment","holeCount","startClearance","endClearance"].some(key=>settings[key as keyof StitchSettings]!==g.settings[key as keyof StitchSettings]); this.stitchDraft={...g,holes:placementChanged ? undefined : g.holes,settings:{...settings}}; }
+    if (g) { const placementChanged=["spacing","inset","alignment","holeCount","startClearance","endClearance"].some(key=>settings[key as keyof StitchSettings]!==g.settings[key as keyof StitchSettings]); this.stitch.draft={...g,holes:placementChanged ? undefined : g.holes,settings:{...settings}}; }
     try {
       validateStitchSettings(settings, this.units);
       if (!g) this.stitchSettings = { ...settings };
-      if (this.stitchDraft)
+      if (this.stitch.draft)
         this.stitchGeometry(
           this.document.shapes.find((s) => s.id === g!.shapeId)!,
-          this.stitchDraft,
+          this.stitch.draft,
         );
-      if (this.stitchDraft) this.validateRunHoles(this.stitchGroups.map(p => p.id === this.stitchDraft!.id ? this.stitchDraft! : p));
-      if (this.stitchOriginal && this.stitchDraft) {
-        const draft = this.stitchDraft;
+      if (this.stitch.draft) this.validateRunHoles(this.stitchGroups.map(p => p.id === this.stitch.draft!.id ? this.stitch.draft! : p));
+      if (this.stitch.original && this.stitch.draft) {
+        const draft = this.stitch.draft;
         this.stitchSettings = { ...draft.settings };
-        this.document = parseProject(
+        this.document = this.parse(
           JSON.stringify({
             ...this.document,
             stitchGroups: this.stitchGroups.map((g) =>
@@ -1697,19 +2058,19 @@ export class Controller {
             ),
           }),
         );
-        this.stitchDraft = null;
+        this.stitch.draft = null;
       }
     } catch (e) {
-      this.stitchError = String(e);
+      this.stitch.error = String(e);
     }
     this.notify();
   }
   async applyStitch() {
-    if(this.stitchTransferPlacement){await this.placeStitchTransfer();return;}
-    if (this.selectionLocked || this.stitchToolPending || !this.stitchTool) return;
-    if (this.stitchOriginal) {
-      if (this.busy || this.stitchError) return;
-      const draft = this.stitchDraft;
+    if(this.stitch.transferPlacement){await this.placeStitchTransfer();return;}
+    if (this.selectionLocked || this.stitchToolPending || !this.stitch.tool) return;
+    if (this.stitch.original) {
+      if (this.busy || this.stitch.error) return;
+      const draft = this.stitch.draft;
       const next = draft
         ? {
             ...this.document,
@@ -1725,21 +2086,21 @@ export class Controller {
             draft,
           );
       } catch (error) {
-        this.stitchError = String(error);
+        this.stitch.error = String(error);
         this.notify();
         return;
       }
       const defaults = { ...(draft?.settings ?? this.stitchSettings) };
-      const original=this.stitchOriginal, originalSettings=this.stitchOriginalSettings, selected=[...this.stitchSelected], operation=this.stitchTool, operationSelection=[...this.stitchOperationSelection];
+      const original=this.stitch.original, originalSettings=this.stitch.originalSettings, selected=[...this.stitchSelected], operation=this.stitch.tool, operationSelection=[...this.stitch.operationSelection];
       this.cancel();
       if (!(await this.commit(next))) {
-        this.document=next; this.stitchOriginal=original; this.stitchOriginalSettings=originalSettings;
-        this.stitchMode=true; this.stitchTool=operation;this.stitchOperationSelection=operationSelection;this.stitchSelected=selected; this.stitchError=this.message || "The stitching session could not be applied.";
+        this.document=next; this.stitch.original=original; this.stitch.originalSettings=originalSettings;
+        this.stitch.active = true; this.stitch.tool=operation;this.stitch.operationSelection=operationSelection;this.stitchSelected=selected; this.stitch.error=this.message || "The stitching session could not be applied.";
         this.notify(); return;
       }
       this.stitchSettings = defaults;
       this.activateStitch();
-      this.stitchTool=null;this.stitchSelected=selected.filter(id=>resolvedStitchGroups(this.document).some(g=>g.id===id));
+      this.stitch.tool=null;this.stitchSelected=selected.filter(id=>resolvedStitchGroups(this.document).some(g=>g.id===id));
       this.notify();
       return;
     }
@@ -1752,7 +2113,7 @@ export class Controller {
     const id = this.stitchSelected[0];
     if (!id) return "";
     const count = (member: string) => {
-      const group = this.stitchDraft?.id === member ? this.stitchDraft : this.stitchGroups.find(g => g.id === member);
+      const group = this.stitch.draft?.id === member ? this.stitch.draft : this.stitchGroups.find(g => g.id === member);
       if (!group) throw Error("Missing stitch line");
       const shape = (this.preview ?? this.document).shapes.find(s => s.id === group.shapeId);
       if (!shape) throw Error("Missing shape");
@@ -1789,7 +2150,7 @@ export class Controller {
     }
   }
   async linkStitches(unlink = false) {
-    if (this.busy || this.stitchDraft || (unlink && !this.canUnlinkStitches)) return;
+    if (this.busy || this.stitch.draft || (unlink && !this.canUnlinkStitches)) return;
     const selected = new Set(this.stitchSelected);
     const links = this.document.stitchLinks ?? [];
     const touched = links.filter(l => l.members.some(id => selected.has(id)));
@@ -1811,9 +2172,9 @@ export class Controller {
         });
       }
       if (!(await this.commit({ ...this.document, stitchLinks: remaining }))) return;
-      this.stitchError = "";
+      this.stitch.error = "";
     } catch (error) {
-      this.stitchError = String(error);
+      this.stitch.error = String(error);
     }
     this.notify();
   }
@@ -1837,7 +2198,7 @@ export class Controller {
     }
   }
   async mergeStitches() {
-    if (this.stitchSelected.length < 2 || this.stitchDraft || this.busy)
+    if (this.stitchSelected.length < 2 || this.stitch.draft || this.busy)
       return;
     try {
       const sources = this.stitchSelected.map((id) =>
@@ -1869,16 +2230,16 @@ export class Controller {
           .map((g) => (g.id === master.id ? merged : g)),
       });
       this.stitchSelected = [master.id];
-      this.stitchError = "";
+      this.stitch.error = "";
     } catch (e) {
-      this.stitchError = String(e);
+      this.stitch.error = String(e);
     }
     this.notify();
   }
   async splitStitches(junction?: number) {
     const g = this.stitchGroups.find((g) => g.id === this.stitchSelected[0]);
-    if (!g || this.stitchDraft || this.busy) return;
-    if (g.settings.holeCount || g.holes) { this.stitchError = "Only full-length edge lines can be split."; this.notify(); return; }
+    if (!g || this.stitch.draft || this.busy) return;
+    if (g.settings.holeCount || g.holes) { this.stitch.error = "Only full-length edge lines can be split."; this.notify(); return; }
     let runs: string[][];
     if (junction === undefined) runs = g.edges.map((k) => [k]);
     else if (g.closed)
@@ -1889,15 +2250,15 @@ export class Controller {
       );
     const groups = runs.map((edges, i) => ({
       ...g,
-      id: i ? crypto.randomUUID() : g.id,
+      id: i ? createId() : g.id,
       edges,
       closed: false,
     }));
     try { this.remapHoleOverrides(this.document.shapes.find(s => s.id === g.shapeId)!, [g], groups); }
-    catch (error) { this.stitchError = String(error); this.notify(); return; }
+    catch (error) { this.stitch.error = String(error); this.notify(); return; }
     await this.commit({
       ...this.document,
-      stitchTransfers: this.document.stitchTransfers?.flatMap(t => t.masterId === g.id ? groups.map((run,index) => ({ ...t, id:index ? crypto.randomUUID() : t.id, masterId:run.id })) : [t]),
+      stitchTransfers: this.document.stitchTransfers?.flatMap(t => t.masterId === g.id ? groups.map((run,index) => ({ ...t, id:index ? createId() : t.id, masterId:run.id })) : [t]),
       stitchLinks: (this.document.stitchLinks ?? []).map(l => ({...l, members: l.members.filter(id => id !== g.id)})).filter(l => l.members.length >= 2),
       stitchGroups: [
         ...this.stitchGroups.filter((x) => x.id !== g.id),
@@ -1909,17 +2270,17 @@ export class Controller {
   }
   async deleteStitchSelection() {
     if(this.busy || this.stitchToolPending)return;
-    if(this.editingStitchHoles){this.message="Select a stitch line before deleting stitching.";this.notify();return;}
+    if(this.stitch.editingHoles){this.message="Select a stitch line before deleting stitching.";this.notify();return;}
     const selected=[...this.stitchSelected];
     this.resetStitchOperation();
     this.stitchSelected=selected.filter(id=>this.stitchGroups.some(g=>g.id===id));
     if(!this.stitchSelected.length){this.notify();return;}
-    this.stitchTool="line";
+    this.stitch.tool="line";
     try {await this.deleteStitches();await this.applyStitch();}
-    catch(reason){this.stitchError=String(reason);this.notify();}
+    catch(reason){this.stitch.error=String(reason);this.notify();}
   }
   async deleteStitches() {
-    if(this.stitchTransferPlacement){this.escapeStitch();return;}
+    if(this.stitch.transferPlacement){this.escapeStitch();return;}
     if (this.busy) return;
     let remaining = this.stitchGroups.filter(g => !this.stitchSelected.includes(g.id));
     remaining = remaining.map(g => {
@@ -1934,7 +2295,7 @@ export class Controller {
       stitchGroups: remaining,
     });
     this.stitchSelected = [];
-    this.stitchDraft = null;
+    this.stitch.draft = null;
     this.notify();
   }
   async insertVector(
@@ -1963,7 +2324,7 @@ export class Controller {
         contour.map(cubic => cubic.map(move) as [Point, Point, Point, Point]),
       ),
     }));
-    const id = crypto.randomUUID();
+    const id = createId();
     if (!await this.commit({
       ...this.document,
       shapes: [...this.document.shapes, ...shapes],
@@ -1986,7 +2347,7 @@ export class Controller {
     const width = image.width * scale, height = image.height * scale;
     const x = (this.width / 2 - this.pan.x) / this.zoom;
     const y = (this.height / 2 - this.pan.y) / this.zoom;
-    const id = crypto.randomUUID();
+    const id = createId();
     const shape: Shape = {
       id, name: image.name, kind: "image", image: image.data,
       points: [{ x: x - width / 2, y: y - height / 2 },
@@ -2018,7 +2379,7 @@ export class Controller {
   }
   async commit(document: Doc) {
     if ((this.pathCopy || this.array) && document !== this.preview) this.cancel();
-    if (this.offsetActive) this.cancel();
+    if (this.offsetActive || this.align && document !== this.align.draft || this.calibration && document !== this.calibration.draft) this.cancel();
     try {
       if (!this.canCommitFromView(document)) return false;
       document = reconcilePrintLayouts(this.normalizeTree(reconcileStitches(document,this.document)));
@@ -2027,26 +2388,32 @@ export class Controller {
       this.fail(error);
       return false;
     }
-    if (this.stitchOriginal) {
+    if (this.stitch.original) {
       try {
-        this.document = parseProject(
+        this.document = this.parse(
           JSON.stringify(this.normalizeTree(reconcileStitches(document, this.document))),
         );
         this.notify();
         return true;
       } catch (error) {
-        this.stitchError = String(error);
+        this.stitch.error = String(error);
         this.notify();
         return false;
       }
     }
     try {
-      const validated = parseProject(
-        JSON.stringify(this.normalizeTree(reconcileStitches(document, this.document))),
+      // Direct edits that change a linked property end that link; undo restores it.
+      const { doc: unlinked, removed } = pruneBindings(this.syncTextBoxes(document));
+      const validated = this.parse(
+        JSON.stringify(this.normalizeTree(reconcileStitches(unlinked, this.document))),
       );
       this.pendingDocument = validated;
       await this.transact("commit", validated);
       if (this.pendingDocument === validated) this.pendingDocument = null;
+      if (removed.length) {
+        this.message = removed.length === 1 ? removed[0].message : `Unlinked ${removed.length} values from their variables`;
+        this.notify();
+      }
       return true;
     } catch (e) {
       this.pendingDocument = null;
@@ -2112,12 +2479,27 @@ export class Controller {
   }
   setMode(mode: Mode) {
     if (this.printLayoutActive && mode !== "select") return;
+    // The edit's commit starts synchronously and sets pendingDocument, so the new tool
+    // starts from the edited document rather than the one before it.
+    this.settleProperty();
+    const base = this.pendingDocument ?? this.document;
+    const previous = this.mode;
+    const returning = !!this.segmentTransform;
     this.cancel();
+    if (mode === "segment-select") {
+      if (!returning && previous !== "segment-select") this.segmentState = { document: base, refs: [] };
+      if (previous !== "segment-select") {
+        this.selected = [];
+        this.selectedGroups = [];
+        this.panelRevision++;
+      }
+    } else this.segmentState = { document: base, refs: [] };
+    this.segmentHover = null;
     this.mode = mode;
     this.tool =
       isIndicator(mode) || mode === "measurement" || mode === "text"
         ? mode
-        : mode === "select"
+        : mode === "select" || mode === "segment-select"
           ? "select"
           : isCurveMode(mode)
             ? (mode as "curve" | "control-curve")
@@ -2144,11 +2526,16 @@ export class Controller {
     this.notify();
   }
   cycle(group: keyof typeof variants, direction = 1) {
+    // Inside a select-based tool session (Trim, transforms, …), V first leaves it for plain Select.
+    if (group === "select" && this.mode === "select" && this.toolSession) {
+      this.setMode("select");
+      return;
+    }
     const list = variants[group] as readonly Mode[],
       current = list.indexOf(this.mode);
     this.setMode(
       current < 0
-        ? group === "measurement" ? this.lastMeasurement : group === "drawing" ? this.lastDrawing : group === "rectangle"
+        ? group === "select" ? "select" : group === "measurement" ? this.lastMeasurement : group === "drawing" ? this.lastDrawing : group === "rectangle"
           ? this.lastRectangle
           : group === "circle"
             ? this.lastCircle
@@ -2179,6 +2566,16 @@ export class Controller {
       this.closePolyline();
     }
   }
+  /** True while a path or curve has placed anchors that Finish, Close or Remove last point act on. */
+  get pathInProgress() {
+    return this.pending.length > 0 && (this.mode === "polyline" || isCurveMode(this.mode));
+  }
+  removeLastPendingPoint() {
+    if (!this.pending.length) return;
+    this.pending = this.pending.slice(0, -1);
+    this.pendingHandles = this.pendingHandles.slice(0, -1);
+    this.notify();
+  }
   closePolyline() {
     if (this.pending.length < 3) {
       this.message = "Place at least three anchors before closing a path";
@@ -2190,6 +2587,19 @@ export class Controller {
     this.finish([...this.pending, this.pending[0]]);
   }
   measurementLocks: Record<string, number> = {};
+  /** Construction field text that uses `{variables}`, by field key. */
+  measurementFormulas: Record<string, string> = {};
+  /** Formulas confirmed for earlier points of the shape being drawn. */
+  private constructionFormulas: { key: string; formula: string; unit: UnitMode }[] = [];
+  /**
+   * Construction fields that can link to a property of the new object. Path segment
+   * Length and Direction only accept one-time `{=name}` values.
+   */
+  constructionFieldLinkable(key: string) {
+    // Sizes, radii, sweep and offset can link; the finished object must reproduce the
+    // value, otherwise the status bar reports that it was used once.
+    return this.linksEnabled && ["Width", "Height", "Radius", "Diameter", "Sweep", "Offset"].includes(key);
+  }
   get measurementFields() {
     if (!this.pending.length || this.mode === "select" || this.mode === "text")
       return [];
@@ -2294,6 +2704,13 @@ export class Controller {
       return;
     this.addPoint(this.constrainMeasurement(this.cursor));
   }
+  /** Hovering in a selection tool places nothing, so it shows no snap guides. */
+  private idlePoint(raw: Point) {
+    this.smartGuides = [];
+    this.snapTarget = null;
+    this.snapKind = null;
+    return raw;
+  }
   drawingPoint(raw: Point, alt: boolean, shift: boolean): Point {
     this.drawingShift = shift;
     if (
@@ -2366,7 +2783,10 @@ export class Controller {
       this.notify();
       return;
     }
+    for (const [key, formula] of Object.entries(this.measurementFormulas))
+      if (key in this.measurementLocks) this.constructionFormulas.push({ key, formula, unit: this.units });
     this.measurementLocks = {};
+    this.measurementFormulas = {};
     if (isCurveMode(this.mode)) {
       if (!this.pending.length || distance(p, this.pending.at(-1)!) > 1e-9) {
         this.pending.push(p);
@@ -2380,7 +2800,7 @@ export class Controller {
     else if (this.mode === "polyline") {
       if (
         this.pending.length >= 3 &&
-        distance(p, this.pending[0]) < 8 / this.zoom
+        distance(p, this.pending[0]) < this.pick(8)
       )
         this.finish([...this.pending, this.pending[0]]);
       else this.pending = [...this.pending, p];
@@ -2427,11 +2847,59 @@ export class Controller {
   beginProperty() {
     if (this.selectionLocked) return;
     if (this.transformTool || this.stitchMode || this.booleanOperation) return;
+    this.openPropertySession();
+  }
+  private openPropertySession() {
     if (!this.propertySession)
       this.propertySession = {
         original: this.pendingDocument ?? this.document,
         next: this.pendingDocument ?? this.document,
+        epoch: this.projectEpoch,
       };
+  }
+  /**
+   * Variables are project data: editing them ignores object selection locks, but a tool
+   * session must be applied or cancelled first so the tool never works from a document
+   * that changes underneath it.
+   */
+  get canEditVariables() {
+    return this.ready && !this.toolSession;
+  }
+  /**
+   * The tool whose preview is open. It must be applied or cancelled before other edits.
+   * Stitching may open a transform for its holes, so it is checked first.
+   */
+  get toolSession(): ToolSession | null {
+    if (this.stitchMode) return "stitch";
+    if (this.array) return "array";
+    if (this.pathCopy) return "path-copy";
+    if (this.booleanOperation) return "boolean";
+    if (this.trimMode) return "trim";
+    if (this.offsetActive) return "offset";
+    if (this.alignActive) return "align";
+    if (this.calibration) return "calibration";
+    if (this.transformTool) return "transform";
+    return null;
+  }
+  /** Apply the open tool session, as Enter or its Apply button does. */
+  applyToolSession() {
+    switch (this.toolSession) {
+      case "stitch": return this.applyStitch();
+      case "array": return this.applyArray();
+      case "path-copy": return this.applyPathCopy();
+      case "boolean": case "trim": return this.applyTrim();
+      case "offset": return this.applyOffset();
+      case "align": return this.applyAlign();
+      case "calibration": return this.applyCalibration();
+      case "transform": return this.applyTransform();
+    }
+  }
+  /** Escape first leaves a pending array point or custom pivot placement; true when it did. */
+  backToolSession() {
+    return this.cancelArrayPoint() || this.cancelCalibrationPoint() || this.cancelPivotPlacement();
+  }
+  beginVariableEdit() {
+    if (this.canEditVariables) this.openPropertySession();
   }
   async finishProperty(cancel = false) {
     const session = this.propertySession;
@@ -2439,26 +2907,60 @@ export class Controller {
     this.propertySession = null;
     this.previewId++;
     this.preview = null;
-    if (!cancel) await this.commit(session.next);
-    else this.notify();
+    // A project replaced during the edit (new, open, restored) must not be overwritten.
+    if (!cancel && session.epoch === this.projectEpoch) {
+      const commit = this.commit(session.next);
+      this.settling = commit;
+      this.settlingEdit = true;
+      try { await commit; }
+      finally { if (this.settling === commit) this.settlingEdit = false; }
+    } else this.notify();
+  }
+  private settling: Promise<unknown> = Promise.resolve();
+  private settlingEdit = false;
+  /**
+   * Tools can be chosen while a just-finished edit commits: their start waits for it.
+   * Without this, the click that ends an edit would find its tool disabled.
+   */
+  get toolIdle() {
+    return !this.busy || this.settlingEdit;
+  }
+  /**
+   * Tools snapshot the document when they start. While an edit is open or committing,
+   * start the tool once it has settled instead. Returns true when deferred.
+   */
+  private deferUntilSettled(start: () => void) {
+    if (!this.unsettled) return false;
+    void this.settled().then(start);
+    return true;
+  }
+  /** True while an edit is open or its commit is still running. */
+  get unsettled() {
+    return !!this.propertySession || this.settlingEdit;
+  }
+  /** Finish any property or variable edit, including a commit already in flight. */
+  async settled() {
+    if (this.propertySession) await this.finishProperty();
+    await this.settling;
+  }
+  /** Close an open property or variable edit before the tool state changes. */
+  private settleProperty() {
+    if (this.propertySession) void this.finishProperty();
   }
 
   get canEditCorners() {
     return this.active.some((s) => cornerPoints(s).length > 0);
   }
-  mirrorAxis: string | null = null;
-  mirrorHover: { axis: string; line: [Point, Point] } | null = null;
-  mirrorLine: [Point, Point] | null = null;
   mirrorTargetAt(point: Point) {
     const pivot = this.transformPivot;
     const candidates: { axis: string; line: [Point, Point]; distance: number }[] = [];
-    for (const shape of [...(this.transformOriginal?.shapes ?? [])].filter(s => !this.isHidden(s.id)).reverse()) {
+    for (const shape of [...(this.transform?.original.shapes ?? [])].filter(s => !this.isHidden(s.id)).reverse()) {
       for (const line of boundary(shape).lines) {
         if (distance(...line) > 1e-9)
           candidates.push({ axis: "edge", line, distance: distanceToSegment(point, ...line) });
       }
     }
-    if (distance(point, pivot) > 8 / this.zoom) {
+    if (distance(point, pivot) > this.pick(8)) {
       for (const [axis, degrees] of [["x", 0], ["y", 90], ["positive", 45], ["negative", -45]] as const) {
         const angle = (degrees + this.transformAngle) * Math.PI / 180;
         const dx = Math.cos(angle), dy = Math.sin(angle);
@@ -2466,56 +2968,71 @@ export class Controller {
           distance: Math.abs((point.x-pivot.x)*dy-(point.y-pivot.y)*dx) });
       }
     }
-    return candidates.filter(c => c.distance <= 8 / this.zoom).sort((a,b) => a.distance-b.distance)[0] ?? null;
+    return candidates.filter(c => c.distance <= this.pick(8)).sort((a,b) => a.distance-b.distance)[0] ?? null;
   }
   setMirrorAxis(axis: string) {
-    this.mirrorAxis = axis;
-    this.mirrorLine = null;
+    if (!this.transform) return;
+    this.transform.mirror.axis = axis;
+    this.transform.mirror.line = null;
     this.refreshMirror();
   }
   refreshMirror() {
-    if (!this.transformOriginal || !this.mirrorAxis) return;
-    if (this.mirrorAxis === "edge" && !this.mirrorLine) {
+    const transform = this.transform, axis = transform?.mirror.axis;
+    if (!transform || !axis) return;
+    if (axis === "edge" && !transform.mirror.line) {
       this.preview = null;
-      this.transformDraft = null;
+      transform.draft = null;
       this.transformError = "Choose a straight edge.";
       this.notify();
       return;
     }
-    const line = this.mirrorLine;
+    const line = transform.mirror.line;
     const angle = line
       ? Math.atan2(line[1].y - line[0].y, line[1].x - line[0].x) * 180 / Math.PI
-      : this.transformAngle + ({ x: 0, y: 90, positive: 45, negative: -45 }[this.mirrorAxis] ?? 0);
+      : this.transformAngle + ({ x: 0, y: 90, positive: 45, negative: -45 }[axis] ?? 0);
     const pivot = line ? line[0] : this.transformPivot;
     this.updateTransformPreview({
-      ...this.transformOriginal,
-      shapes: this.transformOriginal.shapes.map(s => this.selected.includes(s.id)
+      ...transform.original,
+      shapes: transform.original.shapes.map(s => this.selected.includes(s.id)
         ? stretchShape(s, 1, -1, pivot, angle) : s),
     });
   }
-  canStartTransform(tool: "move" | "rotate" | "scale" | "mirror" | "corner") {
-    return this.ready && !this.busy && !this.printLayoutActive && !!this.selected.length &&
+  canStartTransform(tool: TransformTool) {
+    return !this.segmentTransform && this.ready && this.toolIdle && !this.printLayoutActive && !!this.selected.length &&
       !this.selectionLocked && this.selected.every(id=>!this.isHidden(id)) &&
       (tool !== "corner" || this.active.every(shape=>cornerPoints(shape).length > 0));
   }
-  async activateTransform(tool: "move" | "rotate" | "scale" | "mirror" | "corner") {
+  async activateTransform(tool: TransformTool) {
+    if (this.unsettled) await this.settled();
     if (!this.canStartTransform(tool)) return;
-    if (this.propertySession) await this.finishProperty();
-    this.cancel();
-    this.tool = "select";
-    this.mode = "select";
-    this.beginToolSelection();
-    this.transformTool = tool;
-    this.transformOriginal = this.document;
+    this.beginToolSession();
+    this.transform = { tool, original: this.document, draft: null, numericBasis: null, mirror: { axis: null, line: null, hover: null } };
     this.transformValues = { x: 0, y: 0, angle: 0, sx: 1, sy: 1 };
     if (tool !== "corner") this.resetPivot();
     else { this.selectedCorner = null; this.cornerStyleOverride = null; this.bulkCornerStyleOverride = null; }
-    if (tool === "mirror") { this.mirrorAxis = null; this.mirrorLine = null; this.mirrorHover = null; }
+
     this.notify();
   }
+  get canApplyTransform() {
+    return !!this.transformTool && !this.busy && this.transformValid;
+  }
   async applyTransform() {
-    if (!this.transformValid || !this.transformTool || this.busy) return;
-    const next = this.transformDraft ?? this.preview;
+    if (!this.canApplyTransform) return;
+    const next = this.transform?.draft ?? this.preview;
+    if (this.segmentTransform) {
+      const v = this.transformValues;
+      // An identity transform leaves the segments attached.
+      const identity = this.transformTool === "mirror"
+        ? !this.transform?.mirror.axis
+        : v.x === 0 && v.y === 0 && v.angle === 0 && v.sx === 1 && v.sy === 1;
+      if (identity) { this.cancel(); return; }
+      const ids = [...this.selected];
+      this.toolSelection = null;
+      this.segmentTransform = null;
+      this.cancel();
+      if (next) await this.commitSegments(next, ids);
+      return;
+    }
     this.toolSelection = null;
     this.cancel();
     if (next && fingerprint(next) !== fingerprint(this.document))
@@ -2536,7 +3053,7 @@ export class Controller {
       ),
       ...data.shapes,
     ];
-    const ids = new Map(originals.map((s) => [s.id, crypto.randomUUID()]));
+    const ids = new Map(originals.map((s) => [s.id, createId()]));
     const copies = originals.map((s) => ({
       ...transformShape(s, matrix),
       id: ids.get(s.id)!,
@@ -2555,7 +3072,7 @@ export class Controller {
         ? { ...n, id: ids.get(n.id)! }
         : {
             ...n,
-            id: crypto.randomUUID(),
+            id: createId(),
             name: `${n.name} copy`,
             locked: false,
             children: n.children.map(copyNode),
@@ -2573,7 +3090,7 @@ export class Controller {
       );
     }
     const { groups, transfers } = data;
-    const groupIds = new Map(groups.map((g) => [g.id, crypto.randomUUID()]));
+    const groupIds = new Map(groups.map((g) => [g.id, createId()]));
     return {
       ...document,
       shapes: [...document.shapes, ...copies],
@@ -2621,7 +3138,7 @@ export class Controller {
           document.stitchTransfers ?? [],
           transfers.map((t) => ({
             ...t,
-            id: crypto.randomUUID(),
+            id: createId(),
             masterId: groupIds.get(t.masterId) ?? t.masterId,
             targetId: ids.get(t.targetId)!,
           })),
@@ -2629,73 +3146,73 @@ export class Controller {
       ],
     };
   }
-  arrayCenterCandidate: Point | null = null;
-  private arrayPointerPixel: Point | null = null;
   private arrayModifiers = { alt: false, shift: false, ctrl: false };
   get arrayPreviewCenter() {
     return this.arrayStage === "center"
-      ? this.arrayCenterCandidate
+      ? this.arraySession!.centerCandidate
       : this.array
         ? { x: this.array.cx, y: this.array.cy }
         : null;
   }
   updateArrayModifiers(alt: boolean, ctrl: boolean, shift: boolean) {
     this.arrayModifiers = { alt, ctrl, shift };
+    const pixel = this.arraySession?.pointerPixel;
     if (
-      this.array &&
+      pixel &&
       this.arrayStage !== "review" &&
-      this.arrayPointerPixel &&
       this.pointerInside &&
       !this.objectPicker &&
       !this.gesture &&
       !this.space
     )
-      this.moveArray(this.arrayPointerPixel, alt, shift, ctrl);
+      this.moveArray(pixel, alt, shift, ctrl);
   }
   refreshArrayConstraint() {
     const m = this.arrayModifiers;
     this.updateArrayModifiers(m.alt, m.ctrl, m.shift);
   }
-  arrayStage: "endpoint1" | "endpoint2" | "center" | "review" = "review";
-  private arrayConfirmed: ArraySettings | null = null;
-  get arrayHasConfirmedPlacement() { return this.arrayConfirmed !== null; }
-  private arrayInvalidDistances = new Set<"vector1" | "vector2">();
+  get arrayStage() { return this.arraySession?.stage ?? "review"; }
+  get arrayHasConfirmedPlacement() { return !!this.arraySession?.confirmed; }
   pickArrayPoint(stage: "endpoint1" | "endpoint2" | "center") {
-    if (!this.array || this.objectPicker) return;
-    if (this.arrayStage === "review")
-      this.arrayConfirmed = structuredClone(this.array);
+    const run = this.arraySession;
+    if (!run || this.objectPicker) return;
+    if (run.stage === "review")
+      run.confirmed = structuredClone(run.settings);
     this.transformAxis = undefined;
-    if (stage === "endpoint2" && this.array.rows === 1) this.array.rows = 2;
-    this.arrayCenterCandidate = null;
-    this.arrayStage = stage;
+    if (stage === "endpoint2" && run.settings.rows === 1) run.settings.rows = 2;
+    run.centerCandidate = null;
+    run.stage = stage;
     this.refreshArray();
   }
   confirmArrayPoint() {
-    if (this.arrayStage === "review") return false;
-    if (this.array?.error && this.arrayStage !== "center") return true;
-    if (this.arrayStage === "center" && this.array) {
-      if (!this.arrayCenterCandidate) return true;
-      this.array.cx = this.arrayCenterCandidate.x;
-      this.array.cy = this.arrayCenterCandidate.y;
+    const run = this.arraySession;
+    if (!run || run.stage === "review") return false;
+    const state = run.settings;
+    if (state.error && run.stage !== "center") return true;
+    if (run.stage === "center") {
+      if (!run.centerCandidate) return true;
+      state.cx = run.centerCandidate.x;
+      state.cy = run.centerCandidate.y;
     }
-    this.arrayStage = "review";
-    this.arrayCenterCandidate = null;
+    run.stage = "review";
+    run.centerCandidate = null;
     this.smartGuides = [];
     this.snapTarget = null;
     this.snapKind = null;
-    this.arrayConfirmed = this.array ? structuredClone(this.array) : null;
+    run.confirmed = structuredClone(state);
     this.refreshArray();
     return true;
   }
   cancelArrayPoint() {
-    if (this.arrayStage === "review") return false;
-    if (!this.arrayConfirmed) {
+    const run = this.arraySession;
+    if (!run || run.stage === "review") return false;
+    if (!run.confirmed) {
       this.cancel();
       return true;
     }
-    this.array = structuredClone(this.arrayConfirmed);
-    this.arrayStage = "review";
-    this.arrayCenterCandidate = null;
+    run.settings = structuredClone(run.confirmed);
+    run.stage = "review";
+    run.centerCandidate = null;
     this.smartGuides = [];
     this.snapTarget = null;
     this.snapKind = null;
@@ -2723,11 +3240,11 @@ export class Controller {
     const state = this.array;
     if (!state) return;
     if (!Number.isFinite(value) || value <= 0) {
-      this.arrayInvalidDistances.add(field);
+      this.arraySession!.invalidDistances.add(field);
       this.refreshArray();
       return;
     }
-    this.arrayInvalidDistances.delete(field);
+    this.arraySession!.invalidDistances.delete(field);
     const v = state[field],
       length = Math.hypot(v.x, v.y);
     state[field] = {
@@ -2779,10 +3296,10 @@ export class Controller {
     this.refreshArray();
   }
   private moveArray(pixel: Point, alt: boolean, shift: boolean, ctrl = false) {
-    const state = this.array;
-    if (!state || this.objectPicker || this.busy) return;
+    const run = this.arraySession, state = run?.settings;
+    if (!run || !state || this.objectPicker || this.busy) return;
     this.pointerInside = true;
-    this.arrayPointerPixel = { ...pixel };
+    run.pointerPixel = { ...pixel };
     if (this.arrayStage === "review") {
       this.cursor = this.world(pixel);
       this.notifyPointer();
@@ -2827,7 +3344,7 @@ export class Controller {
     }
     this.cursor = point;
     if (this.arrayCenterPicking) {
-      this.arrayCenterCandidate = point;
+      run.centerCandidate = point;
       this.refreshArray();
       return;
     }
@@ -2848,14 +3365,16 @@ export class Controller {
     }
     this.refreshArray();
   }
-  array: ArraySettings | null = null;
+  /** The open array tool: its settings and which point, if any, is being placed. */
+  private arraySession: ArraySession | null = null;
+  get array(): ArraySettings | null { return this.arraySession?.settings ?? null; }
   async activateArray(kind: ArrayKind) {
+    if (this.unsettled) await this.settled();
     if (!this.canStartTransform("move")) return;
-    if (this.propertySession) await this.finishProperty();
     this.cancel();
     this.beginToolSelection();
     const box = bounds(this.active);
-    this.array = {
+    const settings: ArraySettings = {
       kind,
       extent: true,
       vector1: { x: 10, y: 0 },
@@ -2872,31 +3391,28 @@ export class Controller {
     };
     this.tool = "select";
     this.mode = "select";
-    this.arrayConfirmed = null;
-    this.arrayStage = kind === "radial" ? "center" : "endpoint1";
+    this.arraySession = {
+      settings, stage: kind === "radial" ? "center" : "endpoint1",
+      confirmed: null, centerCandidate: null, pointerPixel: null, invalidDistances: new Set(),
+    };
     this.refreshArray();
   }
   refreshArray() {
     this.preview = null;
-    const state = this.array;
-    if (!state) return;
+    const run = this.arraySession;
+    if (!run) return;
+    const state = run.settings, center = run.stage === "center" ? run.centerCandidate : null;
     state.error = "";
-    if (this.arrayStage === "center" && !this.arrayCenterCandidate) {
+    if (run.stage === "center" && !center) {
       this.notify();
       return;
     }
     try {
       if (this.toolSelectionError) throw Error(this.toolSelectionError);
-      if (this.arrayInvalidDistances.size)
+      if (run.invalidDistances.size)
         throw Error("Enter positive, finite distances.");
       const matrices = arrayPlacements(
-        this.arrayStage === "center" && this.arrayCenterCandidate
-          ? {
-              ...state,
-              cx: this.arrayCenterCandidate.x,
-              cy: this.arrayCenterCandidate.y,
-            }
-          : state,
+        center ? { ...state, cx: center.x, cy: center.y } : state,
         bounds(this.active),
       );
       let next = this.document;
@@ -2904,25 +3420,24 @@ export class Controller {
       for (const matrix of matrices)
         next = this.duplicatePlacement(next, ids, matrix, this.selectedGroups);
       const normalized = this.normalizeTree(next);
-      parseProject(JSON.stringify(normalized));
+      this.parse(JSON.stringify(normalized));
       this.preview = normalized;
     } catch (error) {
       state.error = error instanceof Error ? error.message : String(error);
     }
     this.notify();
   }
+  get canApplyArray() {
+    return !!this.array && !this.busy && !this.objectPicker && this.arrayStage === "review" && !!this.preview && !this.array.error;
+  }
+  /** Confirms a point being picked; otherwise commits the reviewed array. */
   async applyArray() {
     if (!this.array || this.busy || this.objectPicker) return;
     if (this.confirmArrayPoint()) return;
     this.refreshArray();
-    if (!this.preview || this.array.error) return;
-    const next = this.preview;
-    const ids = next.shapes
-      .filter(
-        (s) =>
-          !s.stitchParentId && !this.document.shapes.some((o) => o.id === s.id),
-      )
-      .map((s) => s.id);
+    if (!this.canApplyArray) return;
+    const next = this.preview!;
+    const ids = this.addedObjectIds(next);
     if (await this.commit(next)) {
       this.toolSelection = null;
       this.cancel();
@@ -2937,8 +3452,9 @@ export class Controller {
   }
   pathCopy: { source: string; path: string; picker: 'source' | 'path' | null; mode: 'spacing' | 'count'; spacing: number; count: number; rotate: boolean; error: string } | null = null;
   private pathCopySelection: string[] = [];
-  get canCopyAlongPath() { return this.ready && !this.printLayoutActive && !this.selectedGroups.length && (this.active.length === 1 && !this.isHidden(this.active[0].id)) && !this.selectionLocked && !this.busy; }
+  get canCopyAlongPath() { return !this.segmentTransform && this.ready && !this.printLayoutActive && !this.selectedGroups.length && (this.active.length === 1 && !this.isHidden(this.active[0].id)) && !this.selectionLocked && this.toolIdle; }
   activatePathCopy() {
+    if (this.deferUntilSettled(() => this.activatePathCopy())) return;
     if (!this.canCopyAlongPath) return;
     const source = this.active[0]?.id ?? "";
     this.cancel();
@@ -2975,23 +3491,25 @@ export class Controller {
     } catch (error) { state.error = error instanceof Error ? error.message : String(error); }
     this.notify();
   }
+  get canApplyPathCopy() {
+    return !!this.pathCopy && !this.busy && !!this.preview && !this.pathCopy.error;
+  }
   async applyPathCopy() {
     if (!this.pathCopy || this.busy) return;
     this.refreshPathCopy();
-    if (!this.preview || this.pathCopy.error) return;
-    const next = this.preview;
-    const ids = next.shapes.filter(s => !s.stitchParentId && !this.document.shapes.some(original => original.id === s.id)).map(s => s.id);
+    if (!this.canApplyPathCopy) return;
+    const next = this.preview!;
+    const ids = this.addedObjectIds(next);
     if (await this.commit(next)) { this.cancel(); this.selected = ids; this.notify(); }
     else if (this.pathCopy) { this.pathCopy.error = "Could not apply copies. Review the document and try again."; this.notify(); }
   }
-  booleanOperation: BooleanOperation | null = null;
-  booleanTarget = "";
-  booleanCutters: string[] = [];
-  booleanPicker: "target" | "cutters" | null = null;
-  booleanError = "";
-  booleanEmpty = false;
-  private booleanSelection: string[] = [];
-  private booleanCache: { key: string; result: Shape | null } | null = null;
+  /** The open Trim tool, or Join and the boolean operations, which share its preview and Apply. */
+  trim: TrimSession | null = null;
+  get trimMode() { return !!this.trim; }
+  get boolean() { return this.trim?.boolean ?? null; }
+  /** Join and the boolean operations; plain Trim cuts outline portions instead. */
+  get mergeMode() { return !!this.trim?.boolean; }
+  get booleanOperation() { return this.trim?.boolean?.operation ?? null; }
   get booleanLabel() {
     return (
       {
@@ -3024,80 +3542,89 @@ export class Controller {
   }
   get canBoolean() {
     return (
-      this.ready && !this.busy && !this.printLayoutActive && !!this.selected.length && this.selected.every((id) => this.booleanEligible(id))
+      !this.segmentTransform && this.ready && this.toolIdle && !this.printLayoutActive && !!this.selected.length && this.selected.every((id) => this.booleanEligible(id))
     );
   }
   get canJoin() {
     return (
-      this.ready && !this.busy && !this.printLayoutActive && !!this.selected.length && this.selected.every((id) => this.booleanEligible(id, true))
+      !this.segmentTransform && this.ready && this.toolIdle && !this.printLayoutActive && !!this.selected.length && this.selected.every((id) => this.booleanEligible(id, true))
     );
   }
   setBooleanPicker(picker: "target" | "cutters") {
-    if (!this.booleanOperation || this.busy) return;
-    this.booleanPicker = this.booleanPicker === picker ? null : picker;
+    const run = this.boolean;
+    if (!run || this.busy) return;
+    run.picker = run.picker === picker ? null : picker;
     this.refreshBoolean();
   }
   removeBooleanOperand(id: string) {
-    if (!this.booleanOperation || this.busy) return;
-    this.booleanCutters = this.booleanCutters.filter((x) => x !== id);
+    const run = this.boolean;
+    if (!run || this.busy) return;
+    run.cutters = run.cutters.filter((x) => x !== id);
     this.refreshBoolean();
   }
   activateBoolean(operation: BooleanOperation) {
+    if (this.deferUntilSettled(() => this.activateBoolean(operation))) return;
     if (!(operation === "union" ? this.canJoin : this.canBoolean) || this.busy)
       return;
     const ids = this.document.shapes
       .filter((s) => this.selected.includes(s.id))
       .map((s) => s.id);
     this.cancel();
-    this.booleanSelection = [...this.selected];
-    this.booleanOperation = operation;
-    this.booleanTarget = ids[0] ?? "";
-    this.booleanCutters = ids.slice(1);
-    this.booleanPicker = !ids.length ? "target" : ids.length === 1 ? "cutters" : null;
+    this.trim = {
+      draft: null, highlight: null, owners: new Map(),
+      boolean: {
+        operation,
+        target: ids[0] ?? "",
+        cutters: ids.slice(1),
+        picker: !ids.length ? "target" : ids.length === 1 ? "cutters" : null,
+        error: "", empty: false, selection: [...this.selected], cache: null,
+      },
+    };
     this.tool = "select";
     this.mode = "select";
-    this.trimMode = true;
-    this.mergeMode = true;
     this.transformError = "";
     this.refreshBoolean();
   }
   pickBoolean(id: string) {
-    if (!this.booleanOperation || !this.booleanPicker) return;
-    if (!this.booleanEligible(id, this.booleanOperation === "union")) {
-      this.booleanError =
-        this.booleanOperation === "union"
+    const run = this.boolean;
+    if (!run?.picker) return;
+    if (!this.booleanEligible(id, run.operation === "union")) {
+      run.error =
+        run.operation === "union"
           ? "Choose a visible, unlocked closed outline or joinable path without active stitching."
           : "Choose a visible, unlocked closed outline without active stitching.";
       this.notify();
       return;
     }
-    if (this.booleanPicker === "target") {
-      if (this.booleanTarget && id !== this.booleanTarget)
-        this.booleanCutters.push(this.booleanTarget);
-      this.booleanTarget = id;
-      this.booleanCutters = this.booleanCutters.filter((x) => x !== id);
-      this.booleanPicker = "cutters";
-    } else if (id !== this.booleanTarget) {
-      this.booleanCutters = this.booleanCutters.includes(id)
-        ? this.booleanCutters.filter((x) => x !== id)
-        : [...this.booleanCutters, id];
+    if (run.picker === "target") {
+      if (run.target && id !== run.target)
+        run.cutters.push(run.target);
+      run.target = id;
+      run.cutters = run.cutters.filter((x) => x !== id);
+      run.picker = "cutters";
+    } else if (id !== run.target) {
+      run.cutters = run.cutters.includes(id)
+        ? run.cutters.filter((x) => x !== id)
+        : [...run.cutters, id];
     }
     this.refreshBoolean();
   }
   refreshBoolean() {
-    this.trimDraft = null;
+    const trim = this.trim, run = trim?.boolean;
+    if (!trim || !run) return;
+    trim.draft = null;
     this.preview = null;
-    this.booleanError = "";
-    this.booleanEmpty = false;
-    const ids = [this.booleanTarget, ...this.booleanCutters];
-    if (!this.booleanTarget || !this.booleanCutters.length) {
+    run.error = "";
+    run.empty = false;
+    const ids = [run.target, ...run.cutters];
+    if (!run.target || !run.cutters.length) {
       this.notify();
       return;
     }
     try {
       if (
         !ids.every((id) =>
-          this.booleanEligible(id, this.booleanOperation === "union"),
+          this.booleanEligible(id, run.operation === "union"),
         )
       )
         throw Error(
@@ -3106,25 +3633,25 @@ export class Controller {
       const shapes = ids.map(
         (id) => this.document.shapes.find((s) => s.id === id)!,
       );
-      const key = JSON.stringify([this.revision, this.booleanOperation, ids]);
-      if (this.booleanCache?.key !== key) {
+      const key = JSON.stringify([this.revision, run.operation, ids]);
+      if (run.cache?.key !== key) {
         const openJoin =
-          this.booleanOperation === "union" && !shapes.every(isClosedShape);
+          run.operation === "union" && !shapes.every(isClosedShape);
         const result = openJoin
           ? mergeShapes(shapes)
-          : booleanShapes(this.booleanOperation!, shapes);
+          : booleanShapes(run.operation, shapes);
         if (openJoin && !result)
           throw Error(
             "Open paths must form one connected chain of straight paths or curves. Do not mix open and closed outlines.",
           );
-        this.booleanCache = { key, result };
+        run.cache = { key, result };
       }
-      const result = this.booleanCache.result;
-      this.booleanEmpty = !result;
-      this.trimDraft = this.normalizeTree({
+      const result = run.cache.result;
+      run.empty = !result;
+      trim.draft = this.normalizeTree({
         ...this.document,
         shapes: this.document.shapes.flatMap((s) =>
-          s.id === this.booleanTarget
+          s.id === run.target
             ? result
               ? [result]
               : []
@@ -3133,10 +3660,10 @@ export class Controller {
               : [s],
         ),
       });
-      parseProject(JSON.stringify(this.trimDraft));
-      this.preview = this.trimDraft;
+      this.parse(JSON.stringify(trim.draft));
+      this.preview = trim.draft;
     } catch (error) {
-      this.booleanError =
+      run.error =
         error instanceof Error ? error.message : String(error);
     }
     this.notify();
@@ -3144,18 +3671,15 @@ export class Controller {
   activateMerge() {
     this.activateBoolean("union");
   }
-  mergeMode = false;
-  trimHighlight: Point[] | null = null;
-  trimMode = false;
-  trimDraft: Doc | null = null;
+  get canApplyTrim() {
+    return !!this.trim?.draft && !this.selectionLocked && !this.objectPicker && (!!this.boolean || !this.toolSelectionError) &&
+      !this.transformError && !this.boolean?.error && !this.busy;
+  }
   async applyTrim() {
-    if (this.selectionLocked) return;
-    if (this.objectPicker || (!this.booleanOperation && this.toolSelectionError) || !this.trimDraft || this.transformError || this.booleanError || this.busy) return;
-    const next = this.trimDraft;
-    const mergedId = this.mergeMode
-      ? next.shapes.find((s) => this.booleanOperation ? s.id === this.booleanTarget : this.selected.includes(s.id))?.id
-      : undefined;
-    const boolean = !!this.booleanOperation;
+    if (!this.canApplyTrim) return;
+    const next = this.trim!.draft!, run = this.boolean;
+    const mergedId = run ? next.shapes.find((s) => s.id === run.target)?.id : undefined;
+    const boolean = !!run;
     this.toolSelection = null;
     this.cancel();
     if (await this.commit(next)) {
@@ -3164,23 +3688,28 @@ export class Controller {
       this.notify();
     }
   }
+  /** A selected, unlocked outline, or a piece Trim has already cut from one. */
+  private trimmable(trim: TrimSession, shape: Shape) {
+    return (this.selected.includes(shape.id) || this.selected.includes(trim.owners.get(shape.id) ?? "")) && !this.isLocked(shape.id);
+  }
   get canTrim() {
     return (
-      this.ready && !this.busy && !this.printLayoutActive && !this.selectionLocked &&
+      !this.segmentTransform && this.ready && !this.busy && !this.printLayoutActive && !this.selectionLocked &&
       (!!this.selected.length &&
-        this.active.every((shape) => !isIndicator(shape.kind) && shape.kind !== "text" && shape.kind !== "measurement"))
+        this.active.every((shape) => isOutlineKind(shape.kind)))
     );
   }
   activateTrim() {
     if (!this.canTrim) return;
-    this.cancel();
-    this.tool = "select";
-    this.mode = "select";
-    this.beginToolSelection();
-    this.trimMode = true;
+    this.beginToolSession();
+    this.trim = { draft: null, highlight: null, owners: new Map(), boolean: null };
     this.notify();
   }
   cancel() {
+    this.settleProperty();
+    this.notLinked = null;
+    const segmentReturn = this.segmentTransform;
+    this.segmentTransform = null;
     if (this.toolSelection) {
       this.selected = this.toolSelection.ids.filter(id => this.document.shapes.some(s => s.id === id));
       this.selectedGroups = this.toolSelection.groups;
@@ -3189,57 +3718,32 @@ export class Controller {
     this.objectPicker = false;
     this.pivotMode = "bounding-box";
     this.pivotPlacement = null;
-    this.numericTransformBasis = null;
-    this.trimOwners.clear();
+    // Tools that replace the selection or document restore them before their session is dropped.
     if (this.pathCopy) this.selected = this.pathCopySelection;
-    this.pathCopy = null;
-    this.array = null;
-    this.arrayCenterCandidate = null;
-    this.arrayPointerPixel = null;
-    this.arrayStage = "review";
-    this.arrayConfirmed = null;
-    this.arrayInvalidDistances.clear();
-    this.offsetDrag = null;
-    this.offsetActive = false;
-    this.offsetDraft = null;
-    this.offsetIds = [];
-    this.offsetError = "";
-    this.mirrorAxis = null;
-    this.mirrorLine = null;
-    this.mirrorHover = null;
-    if (this.booleanOperation) this.selected = this.booleanSelection;
-    this.booleanOperation = null; this.booleanPicker = null; this.booleanCutters = [];
-    this.booleanError = ""; this.booleanEmpty = false;
-    this.mergeMode = false;
-    this.trimMode = false;
-    this.trimDraft = null;
-    this.trimHighlight = null;
-    if (this.stitchOriginal) {
-      this.document = this.stitchOriginal;
-      this.stitchOriginal = null;
-      if (this.stitchOriginalSettings)
-        this.stitchSettings = this.stitchOriginalSettings;
-      this.stitchOriginalSettings = null;
+    if (this.boolean) this.selected = this.boolean.selection;
+    if (this.stitch.original) {
+      this.document = this.stitch.original;
+      if (this.stitch.originalSettings)
+        this.stitchSettings = this.stitch.originalSettings;
     }
-    this.stitchMode = false;
-    this.stitchTool=null;this.stitchOperationSelection=[];
-    this.editingStitchHoles=false;this.stitchHoleSelection=[];this.stitchTransferHighlight=null;
-    this.stitchTransferPlacement=null;
-    this.addingStitchRun = false;
-
-    this.stitchDraft = null;
-    this.stitchHover = null;
-    this.stitchError = "";
+    this.pathCopy = null;
+    this.arraySession = null;
+    this.offset = null;
+    this.align = null;
+    this.calibration = null;
+    this.trim = null;
+    this.transform = null;
+    this.stitch = idleStitchSession();
+    this.stitchTransferHighlight = null;
     this.guideDrag = null;
     this.measurementLocks = {};
+    this.measurementFormulas = {};
+    this.constructionFormulas = [];
     this.transformGeneration++;
-    this.transformDraft = null;
     this.transformError = "";
     this.placingPivot = false;
     this.transformAxis = undefined;
     this.hoverHandle = "";
-    this.transformTool = null;
-    this.transformOriginal = null;
     this.drawingDown = null;
     this.arcSweep = 0;
     this.arcRawSweep = 0;
@@ -3252,8 +3756,133 @@ export class Controller {
     this.smartGuides = [];
     this.snapTarget = null;
     this.snapKind = null;
+    if (segmentReturn) {
+      this.mode = "segment-select";
+      this.selected = [];
+      this.segmentState = { document: this.document, refs: segmentReturn };
+    }
     void this.core.request("cancel", this.revision).catch(() => {});
     this.notify();
+  }
+  // Segment selection. References hold chain parameters of the document they
+  // were picked from, so they lapse as soon as any edit replaces the document.
+  private segmentState: { document: Doc | null; refs: SegmentRef[] } = { document: null, refs: [] };
+  /** Segments restored when a segment move started with G is cancelled. */
+  private segmentTransform: SegmentRef[] | null = null;
+  segmentHover: SegmentRef | null = null;
+  get segmentMode() { return this.mode === "segment-select"; }
+  /** A G move of detached segments is in progress; Esc returns to the segments. */
+  get segmentMoveActive() { return !!this.segmentTransform; }
+  get segmentSelection(): SegmentRef[] {
+    return this.segmentMode && this.segmentState.document === this.document ? this.segmentState.refs : [];
+  }
+  setSegmentSelection(refs: SegmentRef[]) {
+    this.segmentState = { document: this.document, refs };
+    this.notify();
+  }
+  private segmentTargets() {
+    return this.document.shapes.filter(s => !this.isHidden(s.id));
+  }
+  private segmentEditable = (s: Shape) => !this.isLocked(s.id);
+  segmentAtPoint(point: Point) {
+    return segmentAt(this.segmentTargets(), point, this.pick(8), this.segmentEditable);
+  }
+  selectAllSegments() {
+    if (!this.segmentMode || this.busy) return;
+    this.setSegmentSelection(segmentsOf(this.segmentTargets(), this.segmentEditable));
+  }
+  get canEditSegments() {
+    return this.segmentMode && this.ready && !this.busy && !this.gesture && !this.transformTool && this.segmentSelection.length > 0;
+  }
+  /** The document with the selected segments split out as new shapes beside their sources. */
+  private splitSegmentSelection(copy = false): { document: Doc; ids: string[] } {
+    const split = splitSegments(this.document.shapes, this.segmentSelection, { copy });
+    const document = {
+      ...this.document,
+      shapes: split.shapes,
+      objectTree: placeBesideSources(this.tree, split.origin),
+    };
+    return { document, ids: split.extracted };
+  }
+  private async commitSegments(document: Doc, select: string[] | null) {
+    this.segmentHover = null;
+    if (!(await this.commit(document))) return false;
+    this.mode = "segment-select";
+    this.selected = [];
+    this.selectSegmentsOf(select ?? []);
+    return true;
+  }
+  /** Selects every segment of the given shapes, e.g. after they were moved or created. */
+  private selectSegmentsOf(ids: readonly string[]) {
+    const chosen = new Set(ids);
+    this.setSegmentSelection(chosen.size
+      ? segmentsOf(this.segmentTargets(), s => chosen.has(s.id) && this.segmentEditable(s))
+      : []);
+  }
+  async deleteSegments() {
+    if (!this.canEditSegments) return;
+    const { document, ids } = this.splitSegmentSelection();
+    const removed = new Set(ids);
+    await this.commitSegments({ ...document, shapes: document.shapes.filter(s => !removed.has(s.id)) }, null);
+  }
+  /** Turns the selected segments into independent objects and selects them. */
+  async separateSegments() {
+    if (!this.canEditSegments) return;
+    const { document, ids } = this.splitSegmentSelection();
+    await this.commitSegments(document, ids);
+  }
+  async duplicateSegments() {
+    if (!this.canEditSegments) return;
+    const { document, ids } = this.splitSegmentSelection(true);
+    const copies = new Set(ids);
+    await this.commitSegments({
+      ...document,
+      shapes: document.shapes.map(s => copies.has(s.id)
+        ? { ...moveShape(s, 10, 10), name: `${s.name} copy`, locked: false, stitchParentId: undefined, stitchOnly: undefined }
+        : s),
+    }, ids);
+  }
+  /** Moves the selected segments by exact values, detached from their shapes, in one undo step. */
+  moveSegments() { return this.transformSegments("move"); }
+  rotateSegments() { return this.transformSegments("rotate"); }
+  async transformSegments(tool: SegmentTransformTool) {
+    if (this.segmentTransform) {
+      // Switching between transforms restarts from the untouched segments.
+      if (this.transformTool === tool || this.busy) return;
+      this.cancel();
+    }
+    if (!this.canEditSegments || this.printLayoutActive) return;
+    const refs = this.segmentSelection;
+    const { document, ids } = this.splitSegmentSelection();
+    try {
+      this.parse(JSON.stringify(this.normalizeTree(reconcileStitches(document, this.document))));
+    } catch (error) { this.fail(error); return; }
+    this.segmentHover = null;
+    this.mode = "select";
+    this.selected = ids;
+    await this.activateTransform(tool);
+    if (this.transformTool !== tool) {
+      this.preview = null;
+      this.selected = [];
+      this.mode = "segment-select";
+      this.segmentState = { document: this.document, refs };
+      this.notify();
+      return;
+    }
+    this.segmentTransform = refs;
+    // The segment tool stays active; only the detached shapes are transformed.
+    this.mode = "segment-select";
+    this.transform!.original = document;
+    this.preview = document;
+    this.resetPivot();
+    this.notify();
+  }
+  private segmentClipboardShapes() {
+    if (!this.segmentMode || !this.segmentSelection.length) return [];
+    const { document, ids } = this.splitSegmentSelection(true);
+    const copies = new Set(ids);
+    return document.shapes.filter(s => copies.has(s.id))
+      .map(s => ({ ...s, locked: false, hidden: false, stitchParentId: undefined, stitchOnly: undefined }));
   }
   screen(p: Point): Point {
     return { x: p.x * this.zoom + this.pan.x, y: p.y * this.zoom + this.pan.y };
@@ -3269,7 +3898,7 @@ export class Controller {
     this.snapTarget = null;
     this.snapKind = null;
     if (disabled) return p;
-    const tolerance = 8 / this.zoom;
+    const tolerance = this.pick(8);
     if (this.objects) {
       let best = tolerance;
       for (const s of this.document.shapes.filter(s => !this.isHidden(s.id))) {
@@ -3351,7 +3980,7 @@ export class Controller {
       const result = smartSnap(
         p,
         this.document.shapes.filter(
-          (shape) => !excludedIds.includes(shape.id),
+          (shape) => !excludedIds.includes(shape.id) && !this.isHidden(shape.id),
         ),
         tolerance,
       );
@@ -3377,7 +4006,16 @@ export class Controller {
   }
   get tree(): ObjectNode[] { return this.document.objectTree ?? objectTreeFromShapes(this.document.shapes); }
   inheritedStateSource(id: string, field: "hidden" | "locked") { return inheritedStateSource(this.tree, id, field); }
-  isHidden(id: string) { const shape=this.document.shapes.find(s=>s.id===id);return objectState(this.document,id).hidden || !!(shape?.stitchParentId && objectState(this.document,shape.stitchParentId).hidden); }
+  /** Visibility saved with the object (eye icon), including inherited group and stitch-parent state. */
+  isObjectHidden(id: string) { const shape=this.document.shapes.find(s=>s.id===id);return objectState(this.document,id).hidden || !!(shape?.stitchParentId && objectState(this.document,shape.stitchParentId).hidden); }
+  /** Canvas visibility: saved object state plus view-only filters such as hidden measurements. */
+  isHidden(id: string) { return this.isObjectHidden(id) || (this.measurementObjectsHidden && this.document.shapes.find(s=>s.id===id)?.kind === "measurement"); }
+  /** View-only: hides every measurement object on the Model canvas without changing the document. */
+  measurementObjectsHidden = false;
+  toggleMeasurementObjects() {
+    this.measurementObjectsHidden = !this.measurementObjectsHidden;
+    this.notify();
+  }
   isLocked(id: string) { const shape=this.document.shapes.find(s=>s.id===id);return objectState(this.document,id).locked || !!(shape?.stitchParentId && objectState(this.document,shape.stitchParentId).locked); }
   selectedGroups: string[] = [];
   collapsedGroups = new Set<string>();
@@ -3398,16 +4036,67 @@ export class Controller {
     if (this.collapsedGroups.has(id)) this.collapsedGroups.delete(id); else this.collapsedGroups.add(id);
     this.panelRevision++; this.scheduleRecovery(); this.notify();
   }
-  async toggleGroupState(id: string, field: "hidden" | "locked") {
+  toggleGroupState(id: string, field: "hidden" | "locked", isolate = false) {
+    return this.setPanelState(id, field, isolate);
+  }
+  /** Selected panel items, excluding objects already covered by a selected group. */
+  private panelSelectionRoots(): string[] {
+    const groups = this.selectedGroups.filter(id => findObjectNode(this.tree, id)?.kind === "group");
+    const covered = new Set(groups.flatMap(id => {
+      const node = findObjectNode(this.tree, id);
+      return node?.kind === "group" ? flattenObjectTree(node.children) : [];
+    }));
+    return [...groups, ...this.selected.filter(id => !covered.has(id))];
+  }
+  /**
+   * Toggles a panel item's local state. When the item belongs to a multi-item
+   * selection, its resulting state is applied to every selected item. With
+   * `isolate`, the clicked item (or the selection containing it) becomes the
+   * only visible content, or everything is shown again if it already was.
+   */
+  private async setPanelState(id: string, field: "hidden" | "locked", isolate: boolean) {
     if (!this.canToggleObjectState) return;
     const node = findObjectNode(this.tree, id);
-    if (!node || node.kind !== "group") return;
-    const tree = mapObjectTree(this.tree, n => n.id === id && n.kind === "group" ? { ...n, [field]: !n[field] } : n);
-    if (await this.commit({ ...this.document, objectTree: tree })) {
-      this.selected = this.selected.filter(x => !this.isHidden(x));
-      this.selectedGroups = this.selectedGroups.filter(x => !this.isHidden(x));
-      this.panelRevision++; this.notify();
+    const shape = this.document.shapes.find(s => s.id === id);
+    if (!node || (node.kind === "object" && !shape)) return;
+    const roots = this.panelSelectionRoots();
+    const targets = new Set(roots.includes(id) ? roots : [id]);
+    let next: Doc;
+    if (isolate && field === "hidden") {
+      const keptGroups = new Set([...targets].filter(x => findObjectNode(this.tree, x)?.kind === "group"));
+      const keptShapes = new Set([...targets].flatMap(x => {
+        const n = findObjectNode(this.tree, x);
+        return n?.kind === "group" ? flattenObjectTree(n.children) : [x];
+      }));
+      for (const s of this.document.shapes)
+        if (s.stitchParentId && keptShapes.has(s.stitchParentId)) keptShapes.add(s.id);
+      const isolated = this.document.shapes.every(s => this.isObjectHidden(s.id) !== keptShapes.has(s.id));
+      if (isolated) {
+        // Already showing only these items: reveal everything again.
+        next = { ...this.document, shapes: this.document.shapes.map(s => s.hidden ? { ...s, hidden: false } : s),
+          objectTree: mapObjectTree(this.tree, n => n.kind === "group" && n.hidden ? { ...n, hidden: false } : n) };
+      } else {
+        const shapeHidden = new Map<string, boolean>();
+        const visit = (nodes: ObjectNode[], kept: boolean): ObjectNode[] => nodes.map(n => {
+          if (n.kind === "object") { shapeHidden.set(n.id, !(kept || keptShapes.has(n.id))); return n; }
+          const inside = kept || keptGroups.has(n.id);
+          const visible = inside || flattenObjectTree(n.children).some(x => keptShapes.has(x));
+          return { ...n, hidden: !visible, children: visible ? visit(n.children, inside) : n.children };
+        });
+        const objectTree = visit(this.tree, false);
+        next = { ...this.document, objectTree, shapes: this.document.shapes.map(s =>
+          shapeHidden.has(s.id) ? { ...s, hidden: shapeHidden.get(s.id) } : s) };
+      }
+    } else {
+      const value = !(node.kind === "group" ? node[field] : shape![field]);
+      next = { ...this.document, shapes: this.document.shapes.map(s =>
+        targets.has(s.id) ? { ...s, [field]: value } : s) };
+      if ([...targets].some(x => findObjectNode(this.tree, x)?.kind === "group"))
+        next.objectTree = mapObjectTree(this.tree, n => n.kind === "group" && targets.has(n.id) ? { ...n, [field]: value } : n);
     }
+    // The selection is kept, including items that become hidden.
+    if (await this.commit(next)) this.panelRevision++;
+    this.notify();
   }
   async renameGroup(id: string, name: string) {
     if (!this.canToggleObjectState || this.isLocked(id) || !name.trim() || name.trim().length > 200) return;
@@ -3424,7 +4113,7 @@ export class Controller {
   }
   async newGroup(fromSelection = !!(this.selected.length || this.selectedGroups.length)): Promise<string | undefined> {
     if (!this.canToggleObjectState) return;
-    const id = crypto.randomUUID();
+    const id = createId();
     let tree = this.tree;
     const selected = new Set([...this.selectedGroups, ...this.selected]);
     if (fromSelection && !selected.size) return;
@@ -3476,7 +4165,7 @@ export class Controller {
       this.preview ??
       this.pendingDocument ??
       this.document
-    ).shapes.filter((s) => this.booleanOperation ? s.id === this.booleanTarget : this.selected.includes(s.id) || this.trimMode && this.selected.includes(this.trimOwners.get(s.id) ?? ""));
+    ).shapes.filter((s) => this.boolean ? s.id === this.boolean.target : this.selected.includes(s.id) || !!this.trim && this.selected.includes(this.trim.owners.get(s.id) ?? ""));
   }
   get selectionBounds() {
     return bounds(this.active, this.units);
@@ -3571,19 +4260,19 @@ export class Controller {
     if (this.active.some(s => this.isLocked(s.id) || this.isHidden(s.id))) return;
     if (
       this.transformTool === "rotate" &&
-      Math.abs(distance(raw, this.transformPivot) * this.zoom - 60) < 9
+      Math.abs(distance(raw, this.transformPivot) * this.zoom - 60) < 9 * this.pointerScale
     )
       return this.handles()[0];
     const handles = this.handles();
     const direct =
       handles.find(
-        (h) => !h.handleSide && distance(h.point, raw) < 10 / this.zoom,
-      ) ?? handles.find((h) => distance(h.point, raw) < 10 / this.zoom);
+        (h) => !h.handleSide && distance(h.point, raw) < this.pick(10),
+      ) ?? handles.find((h) => distance(h.point, raw) < this.pick(10));
     if (direct) return direct;
     return handles.find(
       (h) =>
         h.axis &&
-        hitsTransformShaft(raw, this.transformPivot, h.point, this.zoom),
+        hitsTransformShaft(raw, this.transformPivot, h.point, this.zoom / this.pointerScale),
     );
   }
   private textEditingId?: string;
@@ -3624,7 +4313,7 @@ export class Controller {
     this.snapKind = null;
     let coordinate = raw[axis];
     if (!alt) {
-      const tolerance = 8 / this.zoom;
+      const tolerance = this.pick(8);
       const candidates = this.objects
         ? this.document.shapes.flatMap((shape) =>
             (this.isHidden(shape.id) ? [] : snapCandidates(shape)).map((candidate) => ({
@@ -3691,6 +4380,8 @@ export class Controller {
     if (this.smartGuides.length) this.snapTarget = this.cursor;
     this.notify();
   }
+  // Gestures start from a commit still in flight (such as an edit just left by clicking
+  // the canvas), so they never overwrite it with an older document.
   pointerDown(
     pixel: Point,
     button: number,
@@ -3715,7 +4406,7 @@ export class Controller {
     }
     if (this.objectPicker && button === 0 && !this.space) {
       const raw = this.world(pixel);
-      const hit = [...this.document.shapes].reverse().find(s => !this.isHidden(s.id) && (hitTest(s,raw,8/this.zoom,this.units) || ctrl && contains(s,raw)));
+      const hit = this.visibleObjectAt(raw, ctrl);
       this.setToolSelection(objectSelection(this.selected,hit?.id,shift));
       if (!hit) this.gesture = {kind:"marquee",start:raw,end:raw,original:this.document,selection:[...this.selected],pivot:raw,crossing:ctrl};
       return;
@@ -3723,14 +4414,26 @@ export class Controller {
     if (this.pathCopy && !this.space && button !== 1) {
       if (button === 2) { void this.applyPathCopy(); return; }
       const raw = this.world(pixel);
-      const hit = [...this.document.shapes].reverse().find(s => !this.isHidden(s.id) && (hitTest(s,raw,8/this.zoom,this.units) || contains(s,raw)));
+      const hit = this.visibleObjectAt(raw, true);
       if (hit) this.pickPathCopy(hit.id);
       return;
     }
+    if (this.calibration && !this.space && button !== 1) {
+      if (button === 0 || button === 2) {
+        if (this.calibrationPicking) {
+          this.moveCalibration(pixel, shift);
+          this.confirmCalibrationPoint();
+        } else if (button === 2 && !shift && !alt && !ctrl) void this.applyCalibration();
+      }
+      return;
+    }
     if (this.offsetActive && button === 2) { void this.applyOffset(); return; }
-    if (this.offsetActive && button === 0 && !this.space) {
+    if (this.alignActive && button === 2) { void this.applyAlign(); return; }
+    // Align changes its targets through Select Objects; plain canvas clicks keep them.
+    if (this.alignActive && button === 0 && !this.space) return;
+    if (this.offset && button === 0 && !this.space) {
       const raw = this.world(pixel), normal = this.offsetDragAt(raw);
-      if (normal) this.offsetDrag = { start: raw, distance: this.offsetDistance, normal };
+      if (normal) this.offset.drag = { start: raw, distance: this.offsetDistance, normal };
       this.notify();
       return;
     }
@@ -3742,26 +4445,27 @@ export class Controller {
     const raw = this.world(pixel);
     this.anchorPointer = raw;
     if (this.booleanOperation && button === 0 && !this.space) {
-      const hit = [...this.document.shapes].reverse().find(s => !this.isHidden(s.id) && (hitTest(s,raw,8/this.zoom,this.units) || contains(s,raw)));
+      const hit = this.visibleObjectAt(raw, true);
       if (hit) this.pickBoolean(hit.id);
       return;
     }
     if (this.mergeMode && button === 0 && !this.space) return;
     if (this.trimMode && button === 2) { void this.applyTrim(); return; }
-    if (this.trimMode && !this.mergeMode && button === 0 && !this.space) {
-      const baseline = this.trimDraft ?? this.document;
+    const trim = this.trim;
+    if (trim && !trim.boolean && button === 0 && !this.space) {
+      const baseline = trim.draft ?? this.document;
       const visible = baseline.shapes.filter(s => !this.isHidden(s.id));
-      const trimmed = trimAt(visible, raw, 8 / this.zoom, undefined, s => (this.selected.includes(s.id) || this.selected.includes(this.trimOwners.get(s.id) ?? "")) && !this.isLocked(s.id));
+      const trimmed = trimAt(visible, raw, this.pick(8), undefined, s => this.trimmable(trim, s));
       const shapes = trimmed ? [...trimmed, ...baseline.shapes.filter(s => this.isHidden(s.id))] : null;
-      this.trimHighlight = null;
+      trim.highlight = null;
       if (shapes) {
         try {
           const next = reconcileStitches({ ...baseline, shapes }, baseline);
-          parseProject(JSON.stringify(this.normalizeTree(next)));
+          this.parse(JSON.stringify(this.normalizeTree(next)));
           const changed = baseline.shapes.find(shape => !next.shapes.some(part => part.id === shape.id && JSON.stringify(part) === JSON.stringify(shape)));
           if (changed) for (const part of next.shapes.filter(part => !baseline.shapes.some(old => old.id === part.id)))
-            this.trimOwners.set(part.id, this.trimOwners.get(changed.id) ?? changed.id);
-          this.trimDraft = next;
+            trim.owners.set(part.id, trim.owners.get(changed.id) ?? changed.id);
+          trim.draft = next;
           this.preview = next;
           this.transformError = "";
         } catch (error) { this.transformError = String(error); }
@@ -3772,6 +4476,7 @@ export class Controller {
     if (
       !this.stitchMode &&
       this.tool === "select" &&
+      !this.segmentMode &&
       !this.transformTool &&
       !this.gesture &&
       !this.space &&
@@ -3811,13 +4516,13 @@ export class Controller {
       const existing =
         !axis && this.tool === "select" && !this.handleAt(raw)
           ? (this.document.guides ?? []).find(
-              (g) => Math.abs(raw[g.axis] - g.coordinate) * this.zoom < 5,
+              (g) => Math.abs(raw[g.axis] - g.coordinate) * this.zoom < 5 * this.pointerScale,
             )
           : undefined;
       if (axis || existing) {
         this.guideDrag = existing
           ? { ...existing }
-          : { id: crypto.randomUUID(), axis: axis!, coordinate: raw[axis!] };
+          : { id: createId(), axis: axis!, coordinate: raw[axis!] };
         this.updateGuide(pixel, alt, ctrl, shift);
         return;
       }
@@ -3827,7 +4532,7 @@ export class Controller {
         kind: "pan",
         start: pixel,
         end: pixel,
-        original: this.document,
+        original: this.pendingDocument ?? this.document,
         selection: [],
         pivot: raw,
         pan: { ...this.pan },
@@ -3851,11 +4556,11 @@ export class Controller {
       this.setPivot(this.snap(raw, alt));
       return;
     }
-    if (this.transformTool === "mirror") {
+    if (this.transform?.tool === "mirror") {
       const target = this.mirrorTargetAt(raw);
       if (target) {
-        this.mirrorAxis = target.axis;
-        this.mirrorLine = target.axis === "edge" ? target.line : null;
+        this.transform.mirror.axis = target.axis;
+        this.transform.mirror.line = target.axis === "edge" ? target.line : null;
         this.refreshMirror();
       }
       return;
@@ -3873,13 +4578,39 @@ export class Controller {
       this.notify();
       return;
     }
+    if (this.segmentMode && !this.transformTool) {
+      const hit = this.segmentAtPoint(raw);
+      const current = this.segmentSelection;
+      const base = this.pendingDocument ?? this.document;
+      const gesture = { start: raw, end: raw, original: base, selection: [], pivot: raw };
+      if (alt) {
+        // Alt-click inserts an anchor, as in object selection.
+        const shape = this.segmentTargets().slice().reverse()
+          .find(s => this.segmentEditable(s) && isOutlineKind(s.kind) && hitTest(s, raw, this.pick(8), this.units));
+        const next = shape && insertAnchor(shape, raw, this.pick(8));
+        if (shape && next)
+          void this.commit({ ...base, shapes: base.shapes.map(s => s.id === shape.id ? next : s) });
+        return;
+      }
+      if (hit) {
+        const chosen = current.some(s => sameSegment(s, hit));
+        if (shift)
+          this.setSegmentSelection(chosen ? current.filter(s => !sameSegment(s, hit)) : [...current, hit]);
+        else this.setSegmentSelection([hit]);
+      } else {
+        if (!shift) this.setSegmentSelection([]);
+        this.gesture = { ...gesture, kind: "marquee", crossing: ctrl };
+      }
+      this.notify();
+      return;
+    }
     const handle = this.handleAt(raw);
     if (alt && !this.transformTool && !handle) {
       const hit = [...this.document.shapes.filter(s => !this.isHidden(s.id))]
         .reverse()
-        .find((s) => !isIndicator(s.kind) && s.kind !== "text" && s.kind !== "measurement" && hitTest(s, raw, 8 / this.zoom, this.units));
+        .find((s) => isOutlineKind(s.kind) && hitTest(s, raw, this.pick(8), this.units));
       if (hit) {
-        const shape = insertAnchor(hit, raw, 8 / this.zoom);
+        const shape = insertAnchor(hit, raw, this.pick(8));
         if (shape) {
           this.selected = [hit.id];
           void this.commit({
@@ -3906,7 +4637,7 @@ export class Controller {
         shapeId: handle.shapeId,
         start: raw,
         end: raw,
-        original: this.preview ?? this.document,
+        original: this.preview ?? this.pendingDocument ?? this.document,
         selection: [...this.selected],
         pivot: { ...this.transformPivot },
         axis: handle.axis ?? this.transformAxis,
@@ -3921,7 +4652,7 @@ export class Controller {
     const hit = [...(this.preview ?? this.document).shapes]
       .reverse()
       .find(
-        (s) => hitTest(s, raw, 8 / this.zoom, this.units) || (ctrl && contains(s, raw)),
+        (s) => hitTest(s, raw, this.pick(8), this.units) || (ctrl && contains(s, raw)),
       );
     if (
       this.transformTool &&
@@ -3939,7 +4670,7 @@ export class Controller {
           kind: "move",
           start: raw,
           end: raw,
-          original: this.preview ?? this.document,
+          original: this.preview ?? this.pendingDocument ?? this.document,
           selection: [...this.selected],
           pivot: raw,
           axis: this.transformAxis,
@@ -3953,7 +4684,7 @@ export class Controller {
         kind: "marquee",
         start: raw,
         end: raw,
-        original: this.document,
+        original: this.pendingDocument ?? this.document,
         selection,
         pivot: raw,
         crossing: ctrl,
@@ -3962,33 +4693,45 @@ export class Controller {
     this.notify();
   }
   pointerMove(pixel: Point, alt: boolean, ctrl = false, shift = false) {
-    if (this.array) this.arrayPointerPixel = { ...pixel };
+    if (this.arraySession) this.arraySession.pointerPixel = { ...pixel };
     if (this.array && !this.objectPicker && !this.space && !this.gesture) {
       this.moveArray(pixel, alt, shift, ctrl);
       return;
     }
     if (this.objectPicker && !this.space && !this.gesture) return;
-    if (this.offsetDrag) {
-      const drag = this.offsetDrag, raw = this.snap(this.world(pixel), alt, this.selected);
+    if (this.calibration && !this.space && !this.gesture) {
+      // Review swallows canvas clicks, so it shows no move, rotate or resize handles.
+      if (this.calibrationPicking) this.moveCalibration(pixel, shift);
+      else {
+        this.pointerInside = true;
+        this.cursor = this.world(pixel);
+        this.notifyPointer();
+      }
+      return;
+    }
+    const drag = this.offset?.drag;
+    if (drag) {
+      const raw = this.snap(this.world(pixel), alt, this.selected);
       this.setOffsetDistance(drag.distance + (raw.x - drag.start.x) * drag.normal.x + (raw.y - drag.start.y) * drag.normal.y);
       return;
     }
-    if(!this.stitchTransferPlacement)this.updateStitchTransferHighlight(this.world(pixel));
+    if(!this.stitch.transferPlacement)this.updateStitchTransferHighlight(this.world(pixel));
     this.clipboardPixel = { ...pixel };
-    this.mirrorHover = null;
-    if (this.transformTool === "mirror" && !this.space && !this.placingPivot && !this.gesture) {
+    if (this.transform) this.transform.mirror.hover = null;
+    if (this.transform?.tool === "mirror" && !this.space && !this.placingPivot && !this.gesture) {
       this.pointerInside = true;
       this.anchorPointer = this.world(pixel);
-      this.mirrorHover = this.mirrorTargetAt(this.anchorPointer);
+      this.transform.mirror.hover = this.mirrorTargetAt(this.anchorPointer);
       this.notify();
       return;
     }
-    if (this.trimMode && !this.mergeMode && !this.space && !this.gesture) {
+    const trim = this.trim;
+    if (trim && !trim.boolean && !this.space && !this.gesture) {
       this.pointerInside = true;
       this.anchorPointer = this.world(pixel);
-      this.trimHighlight = null;
-      trimAt((this.trimDraft ?? this.document).shapes.filter(s => !this.isHidden(s.id)), this.anchorPointer, 8 / this.zoom,
-        span => { this.trimHighlight = span; }, s => (this.selected.includes(s.id) || this.selected.includes(this.trimOwners.get(s.id) ?? "")) && !this.isLocked(s.id));
+      trim.highlight = null;
+      trimAt((trim.draft ?? this.document).shapes.filter(s => !this.isHidden(s.id)), this.anchorPointer, this.pick(8),
+        span => { trim.highlight = span; }, s => this.trimmable(trim, s));
       this.notify();
       return;
     }
@@ -3996,7 +4739,7 @@ export class Controller {
       this.pointerInside = true;
       this.anchorPointer = this.world(pixel);
       this.drawingShift = shift;
-      if(this.stitchTransferPlacement){this.queueStitchTransferPointer(this.anchorPointer,alt);return;}else this.updateStitchHover();
+      if(this.stitch.transferPlacement){this.queueStitchTransferPointer(this.anchorPointer,alt);return;}else this.updateStitchHover();
       this.notify();
       return;
     }
@@ -4015,7 +4758,9 @@ export class Controller {
       g?.kind === "move" ||
       g?.kind === "marquee"
         ? raw
-        : this.drawingPoint(raw, alt, shift);
+        : !g && this.tool === "select" && !this.placingPivot
+          ? this.idlePoint(raw)
+          : this.drawingPoint(raw, alt, shift);
     if (this.mode === "control-curve" && this.drawingDown) {
       const a = this.drawingDown.point;
       const radius = distance(a, raw);
@@ -4051,7 +4796,7 @@ export class Controller {
     if (
       this.drawingDown?.initial &&
       (pointCount(this.mode) === 2 || this.mode === "polyline" || this.mode === "measurement") &&
-      distance(pixel, this.drawingDown.pixel) >= 4
+      distance(pixel, this.drawingDown.pixel) >= 4 * this.pointerScale
     ) {
       this.pending = [this.drawingDown.point];
     }
@@ -4074,7 +4819,7 @@ export class Controller {
       let document: Doc = g.original;
       if (g.kind === "move") {
         const movement={x:raw.x-g.start.x,y:raw.y-g.start.y};
-        const snapped=alt ? {delta:movement,guides:[] as SmartGuide[],target:undefined} : snapRigidMove(g.original.shapes.filter(s=>!this.isHidden(s.id)),g.selection,movement,{grid:this.grid,objects:this.objects,gridSize:this.gridSize,tolerance:8/this.zoom,guides:g.original.guides,anchor:g.snapAnchor});
+        const snapped=alt ? {delta:movement,guides:[] as SmartGuide[],target:undefined} : snapRigidMove(g.original.shapes.filter(s=>!this.isHidden(s.id)),g.selection,movement,{grid:this.grid,objects:this.objects,gridSize:this.gridSize,tolerance:this.pick(8),guides:g.original.guides,anchor:g.snapAnchor});
         if(!g.snapAnchor && "anchor" in snapped)g.snapAnchor=snapped.anchor;
         let dx=snapped.delta.x,dy=snapped.delta.y;
         const target=snapped.target ?? null,targetGuides=snapped.guides,targetKind:SnapKind|null=target ? "alignment" : null;
@@ -4331,20 +5076,24 @@ export class Controller {
         this.preview = document;
         void this.validatePreview(document);
       }
+    } else if (this.segmentMode && !this.transformTool) {
+      this.hoverHandle = "";
+      this.hover = "";
+      this.segmentHover = this.segmentAtPoint(raw);
     } else {
       this.hoverHandle =
         this.tool === "select" ? (this.handleAt(raw)?.kind ?? "") : "";
       this.hover =
         [...this.document.shapes.filter(s => !this.isHidden(s.id))]
           .reverse()
-          .find((s) => hitTest(s, raw, 8 / this.zoom, this.units))?.id ?? "";
+          .find((s) => hitTest(s, raw, this.pick(8), this.units))?.id ?? "";
     }
     this.notifyPointer();
   }
   pointerUp(pixel?: Point, alt = false, shift = false, ctrl = false) {
-    if (this.offsetDrag) {
+    if (this.offset?.drag) {
       if (pixel) this.pointerMove(pixel, alt, ctrl, shift);
-      this.offsetDrag = null;
+      this.offset.drag = null;
       this.notify();
       return;
     }
@@ -4373,7 +5122,7 @@ export class Controller {
     }
     if (this.drawingDown) {
       const d = this.drawingDown;
-      if (d.initial && pixel && distance(pixel,d.pixel) >= 4 && ["arrow","arrow-head","crosshair","size-ruler","measurement"].includes(this.mode)) this.pending=[d.point];
+      if (d.initial && pixel && distance(pixel,d.pixel) >= 4 * this.pointerScale && ["arrow","arrow-head","crosshair","size-ruler","measurement"].includes(this.mode)) this.pending=[d.point];
       this.drawingDown = null;
       const p = pixel
         ? this.drawingPoint(this.world(pixel), alt, shift)
@@ -4381,7 +5130,7 @@ export class Controller {
       if (
         d.initial &&
         pixel &&
-        distance(pixel, d.pixel) >= 4 &&
+        distance(pixel, d.pixel) >= 4 * this.pointerScale &&
         (pointCount(this.mode) === 2 || this.mode === "polyline")
       ) {
         this.pending = [];
@@ -4395,7 +5144,7 @@ export class Controller {
         this.addPoint(anchor);
         if (this.mode === "control-curve" && this.pending.length > count) {
           let v =
-            pixel && distance(pixel, d.pixel) >= 4
+            pixel && distance(pixel, d.pixel) >= 4 * this.pointerScale
               ? {
                   x: this.world(pixel).x - anchor.x,
                   y: this.world(pixel).y - anchor.y,
@@ -4434,6 +5183,19 @@ export class Controller {
       };
     }
     if (["move", "rotate", "scale"].includes(g.kind)) this.captureNumericBasis();
+    if (g.kind === "marquee" && this.segmentMode) {
+      const box = {
+        x: Math.min(g.start.x, g.end.x),
+        y: Math.min(g.start.y, g.end.y),
+        width: Math.abs(g.end.x - g.start.x),
+        height: Math.abs(g.end.y - g.start.y),
+      };
+      const current = this.segmentSelection;
+      const found = segmentsOf(this.segmentTargets(), this.segmentEditable)
+        .filter(ref => segmentInBox(ref, box, g.crossing || ctrl) && !current.some(s => sameSegment(s, ref)));
+      this.setSegmentSelection([...current, ...found]);
+      return;
+    }
     if (g.kind === "marquee") {
       const x = Math.min(g.start.x, g.end.x),
         y = Math.min(g.start.y, g.end.y),
@@ -4495,13 +5257,14 @@ export class Controller {
       );
       if (this.mode === "control-curve")
         shape.handles = this.pendingHandles.slice(0, points.length);
-      shape.id = crypto.randomUUID();
+      shape.id = createId();
       shape.name = `${isCurveMode(this.mode) || isIndicator(this.mode) ? labels[this.mode] : shape.kind[0].toUpperCase() + shape.kind.slice(1)} ${this.document.shapes.length + 1}`;
+      const linked = this.linkConstruction(shape);
       const next = {
         ...this.document,
-        shapes: [...this.document.shapes, shape],
+        shapes: [...this.document.shapes, linked],
       };
-      parseProject(JSON.stringify(this.normalizeTree(next)));
+      this.parse(JSON.stringify(this.normalizeTree(next)));
       this.pending = [];
       this.pendingHandles = [];
       this.smartGuides = [];
@@ -4514,12 +5277,55 @@ export class Controller {
         if (!success) return;
         if (this.document.shapes.some((s) => s.id === shape.id))
           this.selected = [shape.id];
-        this.message = "Ready";
+        const failed = this.notLinked;
+        this.notLinked = null;
+        this.message = failed ? `Could not link ${failed.join(", ")} to variables: the value was used once` : "Ready";
         this.notify();
       });
     } catch (e) {
       this.fail(e);
     }
+  }
+  /**
+   * Link construction fields typed with `{variables}` to the matching property of the new
+   * shape. A link is kept only when it reproduces the drawn value; other fields used the
+   * value once and are reported.
+   */
+  private notLinked: string[] | null = null;
+  /**
+   * Link construction fields typed with `{variables}` to the matching property of the new
+   * shape; `{=name}` values are written in as numbers. A link is kept only when it
+   * reproduces the drawn value; otherwise the status bar says the value was used once.
+   */
+  private linkConstruction(shape: Shape): Shape {
+    const formulas = this.constructionFormulas;
+    this.constructionFormulas = [];
+    this.notLinked = null;
+    if (!formulas.length) return shape;
+    const target: Record<string, PropertyId> = {
+      Width: this.mode === "size-square" ? "indicatorSize" : "width",
+      Height: this.mode === "size-square" ? "indicatorSize" : "height",
+      Radius: "radius", Diameter: "radius", Sweep: "sweep", Offset: "measurementOffset",
+    };
+    const { values } = resolveVariables(this.document.variables);
+    let next = shape;
+    const failed: string[] = [];
+    for (const item of formulas) {
+      const formula = bakeFormula(item.formula, values);
+      if (!formulaReferences(formula).length) continue;
+      const property = target[item.key];
+      const expression = item.key === "Diameter" ? `(${formula})/2` : formula;
+      const binding = property && { property, expression, unit: bindingUnit(item.unit) };
+      const value = binding ? evaluateBinding(binding, values) : null;
+      const current = property ? getProperty(next, property) : null;
+      const kept = binding && value !== null && current !== null &&
+        !next.bindings?.some((b) => b.property === property) &&
+        Math.abs(current - value) <= 1e-6 * Math.max(1, Math.abs(value));
+      if (kept) next = withBinding(next, property, binding);
+      else failed.push(item.key);
+    }
+    this.notLinked = failed.length ? [...new Set(failed)] : null;
+    return next;
   }
   async toggleAnchorSmooth(id: string, index: number) {
     if (this.gesture || this.transformTool || this.busy) return;
@@ -4536,31 +5342,123 @@ export class Controller {
     if (next !== shape) await this.edit(id, shape.kind === "compound" ? {contours:next.contours} : { handles: next.handles });
   }
   async edit(id: string, changes: Partial<Shape>) {
-    if (this.booleanOperation || this.pathCopy || this.array) return;
-    if (this.selectionLocked) return;
-    if (this.stitchMode) return;
-    const source =
-      this.propertySession?.next ?? this.pendingDocument ?? this.document;
+    if (!this.canEditProperties) return;
+    const source = this.variableDocument;
+    await this.applyPropertyDocument(() => ({
+      ...source,
+      shapes: source.shapes.map((s) => (s.id === id ? applyChanges(s, changes) : s)),
+    }));
+  }
+  private get canEditProperties() {
+    return !(this.booleanOperation || this.pathCopy || this.array || this.selectionLocked || this.stitchMode);
+  }
+  /**
+   * Set a derived property from a field. A formula that uses variables links the property;
+   * a plain value removes an existing link. `unit` is the unit the formula was typed in.
+   */
+  async editProperty(
+    id: string,
+    property: PropertyId,
+    value: number,
+    formula: string | null,
+    unit: UnitMode,
+    options: { aspectLocked?: boolean } = {},
+  ): Promise<boolean> {
+    // Callers outside Properties (Ctrl edge labels) report a refused edit themselves.
+    if (!this.canEditProperties || this.isLocked(id)) return false;
+    const source = this.variableDocument;
+    const shape = source.shapes.find((s) => s.id === id);
+    if (!shape) return false;
+    const changes = propertyChanges(shape, property, value, options);
+    if (!changes) return false;
+    let linking = !!formula && formulaReferences(formula).length > 0;
+    // An image size link remembers whether the aspect ratio was locked when it was made.
+    const keepAspect = shape.kind === "image" && (property === "width" || property === "height") &&
+      (options.aspectLocked ?? true) ? { keepAspect: true } : {};
+    // `{=name}` values are written in as numbers; only `{name}` links remain.
+    if (formula) formula = bakeFormula(formula, this.variableScope.values);
+    if (linking) linking = this.linksEnabled && formulaReferences(formula!).length > 0;
+    // A curve's width and height are world bounding-box sizes: resizing a rotated curve
+    // also changes its angle, so size and rotation links on one curve cannot both hold.
+    const sizes = ["width", "height"], curve = shape.kind === "curve" || shape.kind === "control-curve";
+    const conflict = curve && (shape.bindings ?? []).some((b) =>
+      property === "rotation" ? sizes.includes(b.property) : sizes.includes(property) && b.property === "rotation");
+    if (linking && this.linksEnabled && conflict) {
+      linking = false;
+      this.message = `A curve cannot link both its ${property === "rotation" ? "size" : property} and rotation: used ${formulaReferences(formula!).map((n) => `{${n}}`).join(", ")} once`;
+      this.notify();
+    }
+    const linked = withBinding(
+      applyChanges(shape, clampFillets(shape, changes)),
+      property,
+      linking && this.linksEnabled
+        ? { property, expression: formula!.trim(), unit: bindingUnit(unit), ...keepAspect }
+        : null,
+    );
+    let applied = true;
+    await this.applyPropertyDocument(() => ({
+      ...source,
+      shapes: source.shapes.map((s) => (s.id === id ? linked : s)),
+    }), (error) => {
+      applied = false;
+      this.fail(error);
+    });
+    return applied;
+  }
+  /**
+   * Change project variables and update every linked property in one history step.
+   * Returns a message instead of applying a change that a linked object cannot take.
+   */
+  async updateVariables(change: (doc: Doc) => Doc): Promise<string | null> {
+    if (!this.canEditVariables) return "Apply or cancel the active tool to edit variables";
+    const changed = change(this.variableDocument);
+    const { errors } = resolveVariables(changed.variables);
+    if (errors.size) {
+      const [id, message] = [...errors][0];
+      return `${changed.variables?.find((v) => v.id === id)?.name ?? "Variable"}: ${message}`;
+    }
+    const { doc, problems } = recompute(changed, (id) => this.isLocked(id));
+    if (problems.length) return problems[0].message;
+    let failed: string | null = null;
+    await this.applyPropertyDocument(() => doc, (error) => {
+      failed = error instanceof Error ? error.message : String(error);
+    });
+    return failed;
+  }
+  /**
+   * Apply a variable change to the open edit immediately, without a preview round trip.
+   * Used when an edit is about to be committed, such as a rename on leaving a row; the
+   * commit validates it.
+   */
+  stageVariables(change: (doc: Doc) => Doc): string | null {
+    const session = this.propertySession;
+    if (!session || !this.canEditVariables) return "Apply or cancel the active tool to edit variables";
+    const changed = change(session.next);
+    const { errors } = resolveVariables(changed.variables);
+    if (errors.size) {
+      const [id, message] = [...errors][0];
+      return `${changed.variables?.find((v) => v.id === id)?.name ?? "Variable"}: ${message}`;
+    }
+    const { doc, problems } = recompute(changed, (id) => this.isLocked(id));
+    if (problems.length) return problems[0].message;
     try {
-      const next = parseProject(
-        JSON.stringify({
-          ...source,
-          shapes: source.shapes.map((s) => {
-            if (s.id !== id) return s;
-            const updated = { ...s, ...changes };
-            return s.kind === "text" &&
-              (changes.fontSize !== undefined || changes.text !== undefined || changes.fontFamily !== undefined || changes.bold !== undefined || changes.italic !== undefined || changes.underline !== undefined || changes.strikethrough !== undefined || changes.textAlign !== undefined || changes.lineSpacing !== undefined)
-              ? resizeText(updated)
-              : updated;
-          }),
-        }),
-      );
+      session.next = this.parse(JSON.stringify(this.syncTextBoxes(doc)));
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+    return null;
+  }
+  /** Preview inside a property session, otherwise commit as one history step. */
+  private async applyPropertyDocument(build: () => Doc, onError?: (error: unknown) => void) {
+    try {
+      const next = this.parse(JSON.stringify(this.syncTextBoxes(build())));
       if (this.propertySession) {
-        this.propertySession.next = next;
+        const session = this.propertySession,
+          previous = { next: session.next, preview: this.preview };
+        session.next = next;
         this.preview = next;
         this.notify();
-        const session = this.propertySession,
-          revision = this.revision,
+        const revision = this.revision,
           token = ++this.previewId;
         const result = await this.core.request(
           "preview",
@@ -4569,6 +5467,12 @@ export class Controller {
         ).catch((error) => {
           // A committed or superseded field can invalidate an in-flight preview.
           if (this.propertySession !== session || token !== this.previewId || this.revision !== revision) return null;
+          // The core rejected this state: keep the session on its last valid document.
+          if (session.next === next) {
+            session.next = previous.next;
+            this.preview = previous.preview;
+            this.notify();
+          }
           throw error;
         });
         if (
@@ -4580,12 +5484,17 @@ export class Controller {
           this.preview = result.document;
           this.notify();
         }
-      } else await this.commit(next);
+      } else if (!(await this.commit(next))) {
+        // commit() reports its own failure in the status bar; callers still need to know.
+        onError?.(new Error(this.message));
+      }
     } catch (e) {
-      this.fail(e);
+      if (onError) onError(e);
+      else this.fail(e);
     }
   }
   delete() {
+    if (this.segmentMode) { void this.deleteSegments(); return; }
     if (this.selectionLocked) return;
     this.cancel();
     if (this.selectedGroups.some(id => this.isLocked(id))) return;
@@ -4605,24 +5514,10 @@ export class Controller {
   stylingClipboardFallback = false;
   get canToggleObjectState() {
     return this.ready && !this.busy && !this.gesture && !this.pending.length &&
-      !this.drawingDown && !this.transformTool && !this.propertySession &&
-      !this.array && !this.pathCopy && !this.offsetActive && !this.stitchMode && !this.trimMode && !this.mergeMode;
+      !this.drawingDown && !this.toolSession && !this.propertySession;
   }
-  async toggleObjectState(id: string, field: "hidden" | "locked") {
-    if (!this.canToggleObjectState) return;
-    const shape = this.document.shapes.find(s => s.id === id);
-    if (!shape) return;
-    const success = await this.commit({ ...this.document, shapes: this.document.shapes.map(s =>
-      s.id === id ? { ...s, [field]: !s[field] } : s) });
-    if (success && field === "hidden" && !shape.hidden) {
-      this.selected = this.selected.filter(x => x !== id);
-      this.selectedGroups = this.selectedGroups.filter(groupId => {
-        const node = findObjectNode(this.tree, groupId);
-        return node?.kind !== "group" || !flattenObjectTree(node.children).includes(id);
-      });
-      this.panelRevision++;
-    }
-    this.notify();
+  toggleObjectState(id: string, field: "hidden" | "locked", isolate = false) {
+    return this.setPanelState(id, field, isolate);
   }
   get canStyle() {
     return this.ready && !this.busy && !this.gesture && !this.pending.length &&
@@ -4635,7 +5530,7 @@ export class Controller {
     const ctx = document.createElement("canvas").getContext("2d")!;
     ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--shape").trim();
     const text = JSON.stringify({ format: "leather-pattern-designer-styling", version: 1,
-      fillMode: shape.fillMode ?? "solid", strokeColor: shape.strokeColor ?? ctx.fillStyle, strokeOpacity: shape.strokeOpacity ?? 1, fillColor: shape.fillColor ?? ctx.fillStyle, fillOpacity: shape.fillOpacity ?? 0.05 });
+      fillMode: shape.fillMode ?? "solid", strokeColor: shape.strokeColor ?? ctx.fillStyle, strokeOpacity: shape.strokeOpacity ?? 1, strokeStyle: shape.strokeStyle ?? "solid", fillColor: shape.fillColor ?? ctx.fillStyle, fillOpacity: shape.fillOpacity ?? 0.05 });
     this.copiedStyling = text;
     this.stylingClipboardFallback = false;
     this.notify();
@@ -4665,12 +5560,15 @@ export class Controller {
       if (payload.fillMode !== undefined && !["solid", "skiving", "glueing", "cutout"].includes(payload.fillMode)) throw Error("Invalid fill mode");
       if (payload.strokeColor !== undefined && (typeof payload.strokeColor !== "string" || !/^#[0-9a-f]{6}$/i.test(payload.strokeColor))) throw Error("Invalid outline color");
       if (payload.strokeOpacity !== undefined && (typeof payload.strokeOpacity !== "number" || !Number.isFinite(payload.strokeOpacity) || payload.strokeOpacity < 0 || payload.strokeOpacity > 1)) throw Error("Invalid outline opacity");
+      if (payload.strokeStyle !== undefined && !isOutlineStyle(payload.strokeStyle)) throw Error("Invalid outline style");
+      const strokeStyle = (s: Shape) => hasStyledOutline(s.kind) && payload.strokeStyle !== undefined
+        ? (payload.strokeStyle === "solid" ? undefined : payload.strokeStyle) : s.strokeStyle;
       let changed = false;
       const shapes = this.document.shapes.map(s => {
         if (!ids.includes(s.id) || shapeArea(s) === null ||
-            (s.fillColor === payload.fillColor && s.fillOpacity === payload.fillOpacity && s.fillMode === payload.fillMode && s.strokeColor === payload.strokeColor && s.strokeOpacity === payload.strokeOpacity)) return s;
+            (s.fillColor === payload.fillColor && s.fillOpacity === payload.fillOpacity && s.fillMode === payload.fillMode && s.strokeColor === payload.strokeColor && s.strokeOpacity === payload.strokeOpacity && s.strokeStyle === strokeStyle(s))) return s;
         changed = true;
-        return { ...s, fillColor: payload.fillColor, fillOpacity: payload.fillOpacity, fillMode: payload.fillMode, strokeColor: payload.strokeColor, strokeOpacity: payload.strokeOpacity };
+        return { ...s, fillColor: payload.fillColor, fillOpacity: payload.fillOpacity, fillMode: payload.fillMode, strokeColor: payload.strokeColor, strokeOpacity: payload.strokeOpacity, strokeStyle: strokeStyle(s) };
       });
       if (changed) await this.commit({ ...this.document, shapes });
     } catch (error) { this.fail(error); }
@@ -4682,6 +5580,19 @@ export class Controller {
       !this.propertySession && !this.array && !this.pathCopy && !this.stitchMode && !this.trimMode && !this.mergeMode;
   }
   copyObjects(): string | null {
+    if (this.segmentMode) {
+      const shapes = this.canUseClipboard ? this.segmentClipboardShapes() : [];
+      if (!shapes.length) return null;
+      this.copiedStyling = null;
+      this.stylingClipboardFallback = false;
+      this.notify();
+      return JSON.stringify({
+        format: "leather-pattern-designer-clipboard", version: 1,
+        anchor: this.world(this.clipboardPixel!), origin: this.clipboardOrigin,
+        externalTransfers: [], fallbackShapeIds: [],
+        document: { version: DOCUMENT_VERSION, shapes, objectTree: objectTreeFromShapes(shapes), stitchGroups: [], stitchTransfers: [], stitchLinks: [] },
+      });
+    }
     if (!this.canUseClipboard || (!this.active.length && !this.selectedGroups.length)) return null;
     this.copiedStyling = null;
     this.stylingClipboardFallback = false;
@@ -4722,14 +5633,14 @@ export class Controller {
         source.stitchGroups=source.stitchGroups?.filter(g=>!fallbackIds.has(g.shapeId));
         source.objectTree=filterObjectTree(source.objectTree ?? [],new Set(source.shapes.map(s=>s.id)),new Set());
       }
-      const ids = new Map(source.shapes.map(s => [s.id, crypto.randomUUID()]));
-      const groupIds = new Map((source.stitchGroups ?? []).map(g => [g.id, crypto.randomUUID()]));
+      const ids = new Map(source.shapes.map(s => [s.id, createId()]));
+      const groupIds = new Map((source.stitchGroups ?? []).map(g => [g.id, createId()]));
       const copies = source.shapes.map(s => ({
         ...moveShape(s, anchor.x - payload.anchor.x, anchor.y - payload.anchor.y),
         id: ids.get(s.id)!, name: `${s.name} copy`, locked: false,stitchParentId:s.stitchParentId ? ids.get(s.stitchParentId) : undefined,
       }));
       const remap = (nodes: ObjectNode[]): ObjectNode[] => nodes.map(n => n.kind === "object"
-        ? { ...n, id: ids.get(n.id)! } : { ...n, id: crypto.randomUUID(), locked: false, children: remap(n.children) });
+        ? { ...n, id: ids.get(n.id)! } : { ...n, id: createId(), locked: false, children: remap(n.children) });
       const copiedTree = remap(source.objectTree ?? objectTreeFromShapes(source.shapes));
       let linkId = Math.max(0, ...(this.document.stitchLinks ?? []).map(l => l.id));
       const success = await this.commit({
@@ -4737,38 +5648,44 @@ export class Controller {
         stitchGroups: [...this.stitchGroups, ...(source.stitchGroups ?? []).map(g => ({
           ...g, id: groupIds.get(g.id)!, shapeId: ids.get(g.shapeId)!, continuation:g.continuation ? { ...g.continuation, previousId:groupIds.get(g.continuation.previousId)! } : undefined,
         }))],
-        stitchTransfers:[...(this.document.stitchTransfers ?? []), ...copyTransferPlacements(this.document.stitchTransfers ?? [],[...(source.stitchTransfers ?? []),...(liveExternal ? external : [])].map((t:StitchTransfer) => ({ ...t,id:crypto.randomUUID(),masterId:groupIds.get(t.masterId) ?? t.masterId,targetId:ids.get(t.targetId)! })))],
+        stitchTransfers:[...(this.document.stitchTransfers ?? []), ...copyTransferPlacements(this.document.stitchTransfers ?? [],[...(source.stitchTransfers ?? []),...(liveExternal ? external : [])].map((t:StitchTransfer) => ({ ...t,id:createId(),masterId:groupIds.get(t.masterId) ?? t.masterId,targetId:ids.get(t.targetId)! })))],
         stitchLinks: [...(this.document.stitchLinks ?? []), ...(source.stitchLinks ?? []).map(l => ({
           ...l, id: ++linkId, members: l.members.map(id => groupIds.get(id)!),
         }))],
       });
-      if (success) { this.selectedGroups = []; this.selected = copies.map(s => s.id); this.notify(); }
+      if (success) {
+        this.selectedGroups = [];
+        if (this.segmentMode) { this.selected = []; this.selectSegmentsOf(copies.map(s => s.id)); }
+        else this.selected = copies.map(s => s.id);
+        this.notify();
+      }
     } catch (error) { this.fail(error); }
   }
   async duplicate() {
+    if (this.segmentMode) { await this.duplicateSegments(); return; }
     this.cancel();
     const initialIds=new Set(this.active.map(s=>s.id));
     const data=copyStitchData(this.document,initialIds,true);
     const originals=[...this.document.shapes.filter(s=>initialIds.has(s.id) || !!s.stitchParentId && initialIds.has(s.stitchParentId)),...data.shapes];
-    const ids=new Map(originals.map(s=>[s.id,crypto.randomUUID()]));
+    const ids=new Map(originals.map(s=>[s.id,createId()]));
     const copies=originals.map(s=>({...moveShape(s,10,10),id:ids.get(s.id)!,name:`${s.name} copy`,locked:false,stitchParentId:s.stitchParentId ? ids.get(s.stitchParentId) : undefined}));
     if(!copies.length && !this.selectedGroups.length)return;
     const chosen = new Set([...this.selectedGroups, ...this.selected,...originals.filter(s=>s.stitchParentId).map(s=>s.id)]);
     function copyNode(n: ObjectNode): ObjectNode {
       return n.kind === "object" ? { ...n, id: ids.get(n.id)! } :
-        { ...n, id: crypto.randomUUID(), name: `${n.name} copy`, locked: false, children: n.children.map(copyNode) };
+        { ...n, id: createId(), name: `${n.name} copy`, locked: false, children: n.children.map(copyNode) };
     }
     function duplicateNodes(nodes: ObjectNode[]): ObjectNode[] {
       return nodes.flatMap(n => chosen.has(n.id) ? [copyNode(n), n] :
         [n.kind === "group" ? { ...n, children: duplicateNodes(n.children) } : n]);
     }
     const {groups,transfers}=data;
-    const groupIds = new Map(groups.map(g => [g.id,crypto.randomUUID()]));
+    const groupIds = new Map(groups.map(g => [g.id,createId()]));
     const success = await this.commit({
       ...this.document, shapes:[...this.document.shapes,...copies], objectTree:[...duplicateNodes(this.tree),...data.shapes.map(s=>({kind:"object" as const,id:ids.get(s.id)!}))],
       stitchLinks:[...(this.document.stitchLinks ?? []),...(this.document.stitchLinks ?? []).map((l,index)=>({...l,id:Math.max(0,...(this.document.stitchLinks ?? []).map(l=>l.id))+index+1,members:l.members.filter(id=>groupIds.has(id)).map(id=>groupIds.get(id)!)})).filter(l=>l.members.length>=2)],
       stitchGroups:[...this.stitchGroups,...groups.map(g => ({ ...g,id:groupIds.get(g.id)!,shapeId:ids.get(g.shapeId)!,continuation:g.continuation ? { ...g.continuation,previousId:groupIds.get(g.continuation.previousId)! } : undefined }))],
-      stitchTransfers:[...(this.document.stitchTransfers ?? []),...copyTransferPlacements(this.document.stitchTransfers ?? [],transfers.map(t => ({ ...t,id:crypto.randomUUID(),masterId:groupIds.get(t.masterId) ?? t.masterId,targetId:ids.get(t.targetId)! })))],
+      stitchTransfers:[...(this.document.stitchTransfers ?? []),...copyTransferPlacements(this.document.stitchTransfers ?? [],transfers.map(t => ({ ...t,id:createId(),masterId:groupIds.get(t.masterId) ?? t.masterId,targetId:ids.get(t.targetId)! })))],
     });
     if (success) {
       this.selectedGroups = [];
@@ -4802,11 +5719,11 @@ export class Controller {
     this.notify();
   }
   wheel(pixel: Point, dx: number, dy: number, zoom: boolean, modifiers: {ctrlKey?:boolean;shiftKey?:boolean;altKey?:boolean}={}) {
-    if(this.stitchTransferPlacement && !this.space && !zoom) {
-      const placement=this.stitchTransferPlacement,step=modifiers.shiftKey ? 5 : 1;
+    if(this.stitch.transferPlacement && !this.space && !zoom) {
+      const placement=this.stitch.transferPlacement,step=modifiers.shiftKey ? 5 : 1;
       placement.rawAngle-=dy/100*step;
       placement.angle=snapRotation(placement.rawAngle,{shiftKey:modifiers.shiftKey,altKey:modifiers.altKey});
-      if(placement.phase==="placed"){this.queuedTransferPointer=null;this.stitchError="";this.notify();}
+      if(placement.phase==="placed"){this.queuedTransferPointer=null;this.stitch.error="";this.notify();}
       else this.updateStitchTransfer(this.world(pixel),!!modifiers.altKey);return;
     }
     if (zoom) {
@@ -4819,6 +5736,13 @@ export class Controller {
     } else this.pan = { x: this.pan.x - dx, y: this.pan.y - dy };
     this.notify();
   }
+  /** Two-finger touch navigation: pans by `delta` and zooms by `factor` about `center`. */
+  pinchZoom(center: Point, factor: number, delta: Point) {
+    const view = pinchView(this, center, factor, delta, { min: 0.01, max: 100 });
+    this.zoom = view.zoom;
+    this.pan = view.pan;
+    this.notify();
+  }
   async confirmReplacement() {
     if (isTauri()) return !this.dirty || await invoke<boolean>("confirm_replace");
     return this.confirmReplace();
@@ -4829,6 +5753,14 @@ export class Controller {
       confirm("You have unsaved changes. Continue without saving?")
     );
   }
+  /** A desktop save that stopped before writing; the UI asks how to continue. */
+  saveConflict: { reason: SaveConflict; name: string } | undefined = undefined;
+  /** The open desktop file changed or vanished on disk since it was last read or written. */
+  diskChange: "changed" | "missing" | undefined = undefined;
+  private clearFileWarnings() {
+    this.saveConflict = undefined;
+    this.diskChange = undefined;
+  }
   async newProject() {
     if (this.fileBusy) return;
     this.fileBusy = true;
@@ -4837,6 +5769,9 @@ export class Controller {
       this.cancel();
       await this.transact("load", emptyDocument());
       this.files.handle = null;
+      this.files.location = null;
+      this.files.exportLocation = null;
+      this.clearFileWarnings();
       this.collapsedGroups.clear(); this.selectedGroups = []; this.panelRevision++;
       this.name = "Untitled.leather";
       this.savedBaseline = fingerprint(this.document);
@@ -4846,16 +5781,35 @@ export class Controller {
       this.fileBusy = false;
     }
   }
-  async open(requestId?: number) {
+  /** Opens an OS file-open request, or the Open dialog when `requestId` is omitted. */
+  open(requestId?: number) {
+    return this.openWith(() => this.files.open(requestId));
+  }
+  /** Opens a project listed in the desktop projects folder. */
+  openFromFolder(path: string) {
+    return this.openWith(() => this.files.openInFolder(path));
+  }
+  /** Replaces the editor's copy with the desktop file as it is now on disk. */
+  reloadFromDisk() {
+    return this.openWith(() => this.files.reload(), true);
+  }
+  /** Saves an export, starting where this project was last exported. */
+  saveExport(blob: Blob, filename: string) {
+    return this.files.saveExport(blob, filename);
+  }
+  /** `sameProject` keeps session state that belongs to the project, such as its export folder. */
+  private async openWith(load: () => Promise<{ document: Doc; name: string; collapsedGroupIds?: string[] } | undefined>, sameProject = false) {
     if (this.fileBusy) return;
-    const previousHandle = this.files.handle;
+    const previousHandle = this.files.handle, previousLocation = this.files.location;
     this.fileBusy = true;
     try {
       if (!(await this.confirmReplacement())) return;
-      const file = await this.files.open(requestId);
+      const file = await load();
       if (!file) return;
       this.cancel();
       await this.transact("load", file.document);
+      if (!sameProject) this.files.exportLocation = null;
+      this.clearFileWarnings();
       this.collapsedGroups = new Set(file.collapsedGroupIds ?? []);
       this.selectedGroups = []; this.panelRevision++;
       this.name = file.name;
@@ -4865,6 +5819,7 @@ export class Controller {
       this.notify();
     } catch (e) {
       this.files.handle = previousHandle;
+      this.files.location = previousLocation;
       this.fail(e);
     } finally {
       this.fileBusy = false;
@@ -4879,12 +5834,54 @@ export class Controller {
     if (name === this.name) return;
     this.name = name;
     this.files.handle = null;
+    this.clearFileWarnings();
     this.savedBaseline = "";
     this.updateDirty();
     this.scheduleRecovery();
     this.notify();
   }
-  async save() {
+  private diskChecking = false;
+  /**
+   * Checks whether the open desktop file changed on disk, for example through a sync service.
+   * A check still running on a slow drive is not repeated, and results that arrive after
+   * another file operation started are discarded.
+   */
+  async checkDisk() {
+    if (this.fileBusy || this.diskChecking || !this.files.nativeFile) return;
+    const handle = this.files.handle;
+    let state;
+    this.diskChecking = true;
+    try { state = await this.files.diskState(); }
+    catch { return; }
+    finally { this.diskChecking = false; }
+    if (this.fileBusy || this.files.handle !== handle) return;
+    const change = state === "changed" || state === "missing" ? state : undefined;
+    if (change === this.diskChange) return;
+    this.diskChange = change;
+    this.notify();
+  }
+  /** "Save to…": always asks for a destination. */
+  saveTo() {
+    return this.save({ choose: true });
+  }
+  /**
+   * Continues a save that stopped at {@link saveConflict}. Cancelling needs no file access, so it
+   * also works while another file operation runs; the dialog closes on Escape regardless.
+   */
+  async resolveSaveConflict(choice: "overwrite" | "copy" | "elsewhere" | "reload" | "cancel") {
+    if (!this.saveConflict) return;
+    if (choice === "cancel") {
+      this.saveConflict = undefined;
+      this.notify();
+      return;
+    }
+    if (this.fileBusy) return;
+    if (choice === "overwrite") await this.save({ overwrite: true });
+    else if (choice === "elsewhere") await this.save({ choose: true });
+    else if (choice === "copy") await this.save({ copy: true });
+    else await this.reloadFromDisk();
+  }
+  async save(options: SaveOptions & { copy?: boolean } = {}) {
     if (this.fileBusy) return;
     this.fileBusy = true;
     try {
@@ -4892,8 +5889,17 @@ export class Controller {
       await this.finishProperty();
       await this.transactionQueue;
       const doc = this.document,
-        result = await this.files.save(doc, this.name, [...this.collapsedGroups]);
+        groups = [...this.collapsedGroups],
+        result = options.copy
+          ? await this.files.saveCopy(doc, conflictCopyName(this.name, new Date()), groups)
+          : await this.files.save(doc, this.name, groups, options);
       if (result.outcome === "cancelled") return;
+      if (result.outcome === "conflict") {
+        this.saveConflict = { reason: result.reason, name: result.name };
+        this.notify();
+        return;
+      }
+      this.clearFileWarnings();
       this.name = result.name;
       this.savedBaseline = fingerprint(doc);
       this.updateDirty();
@@ -4921,6 +5927,9 @@ export class Controller {
       this.collapsedGroups = new Set(value.collapsedGroupIds ?? []);
       this.selectedGroups = []; this.panelRevision++;
       this.files.handle = null;
+      this.files.location = null;
+      this.files.exportLocation = null;
+      this.clearFileWarnings();
       this.name = value.name;
       this.savedBaseline = "";
       this.dirty = true;

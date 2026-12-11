@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { booleanOutlines, type BooleanOutline } from "./boolean";
 import type { Cubic } from "./curves";
+import { booleanOutline } from "./booleanShapes";
 function box(x: number, y: number, size: number): BooleanOutline {
   const p = [
     { x, y },
@@ -214,4 +215,11 @@ test("inserting and toggling a compound anchor preserves the other contours", as
   expect(shapeArea(inserted)).toBeCloseTo(shapeArea(shape)!, 4);
   const toggled = toggleAnchor(inserted, 0);
   expect(toggled.contours![1]).toEqual(shape.contours![1]);
+});
+test("rounded rectangles close exactly and can be subtracted from", () => {
+  // Their last corner arc ends a rounding error away from the start point.
+  for (const radius of [4, 5, 6, 10]) {
+    const shape = { id: "r", name: "Rounded", kind: "rectangle", points: [{ x: 0, y: 0 }, { x: 60, y: 40 }], radius, rotation: 0 } as Shape;
+    expect(booleanOutlines("subtract", [booleanOutline(shape), box(20, 15, 10)])).toHaveLength(2);
+  }
 });

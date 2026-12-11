@@ -2,7 +2,13 @@ import { beforeEach, expect, test, vi } from "vitest";
 const editor = vi.hoisted(() => ({
   space: false,
   booleanOperation: null as string | null,
-  applyTrim: vi.fn(),
+  applyToolSession: vi.fn(),
+  backToolSession: vi.fn(() => false),
+  toggleObjectPicker: vi.fn(),
+  finish: vi.fn(),
+  get toolSession() {
+    return this.booleanOperation ? "boolean" : this.trimMode ? "trim" : this.offsetActive ? "offset" : this.transformTool ? "transform" : null;
+  },
   pending: [] as unknown[],
   drawingDown: false,
   busy: false,
@@ -37,6 +43,17 @@ const editor = vi.hoisted(() => ({
   canUseClipboard: true,
   copyObjects: vi.fn(() => "clipboard snapshot"),
   pasteObjects: vi.fn(),
+  toggleMeasurementObjects: vi.fn(),
+  setMode: vi.fn(),
+  segmentMode: false,
+  segmentSelection: [] as unknown[],
+  gesture: null as unknown,
+  setSegmentSelection: vi.fn(),
+  selectAllSegments: vi.fn(),
+  separateSegments: vi.fn(),
+  transformSegments: vi.fn(),
+  segmentMoveActive: false,
+  delete: vi.fn(),
 }));
 vi.mock("../editor/instance", () => ({ editor }));
 import { handleShortcut, handleClipboard } from "./shortcuts";
@@ -63,6 +80,10 @@ beforeEach(() => {
   editor.transformTool = null;
   editor.placingPivot = false;
   editor.transformAxis = undefined;
+  editor.segmentMode = false;
+  editor.segmentMoveActive = false;
+  editor.segmentSelection = [];
+  editor.mode = "select";
   vi.stubGlobal("HTMLElement", ElementStub);
   vi.stubGlobal("document", { querySelector: () => null });
 });
@@ -235,7 +256,7 @@ test("boolean buttons retain native Enter/Space and Escape cancels from the pane
   editor.booleanOperation = "subtract";
   expect(press("Enter",{target:new ElementStub("BUTTON")}).preventDefault).not.toHaveBeenCalled();
   expect(press(" ",{code:"Space",target:new ElementStub("BUTTON")}).preventDefault).not.toHaveBeenCalled();
-  expect(editor.applyTrim).not.toHaveBeenCalled();
+  expect(editor.applyToolSession).not.toHaveBeenCalled();
   press("Escape",{target:new ElementStub("BUTTON")});
   expect(editor.cancel).toHaveBeenCalledOnce();
 });
@@ -243,7 +264,7 @@ test("boolean buttons retain native Enter/Space and Escape cancels from the pane
 test("Enter on the canvas applies a boolean preview", () => {
   editor.booleanOperation = "union";
   press("Enter");
-  expect(editor.applyTrim).toHaveBeenCalledOnce();
+  expect(editor.applyToolSession).toHaveBeenCalledOnce();
 });
 
 test("Select all respects the Objects selection phase",()=>{
@@ -254,4 +275,102 @@ test("Select all respects the Objects selection phase",()=>{
   press("a",{ctrlKey:true});
   expect(editor.setToolSelection).toHaveBeenCalledWith(["a"]);
   expect(editor.cancel).not.toHaveBeenCalled();
+});
+
+test("every tool session shares Escape, Enter and Select all", () => {
+  for (const setup of [() => { editor.offsetActive = true; }, () => { editor.trimMode = true; }, () => { editor.booleanOperation = "union"; }, () => { editor.transformTool = "move"; }]) {
+    vi.clearAllMocks();
+    editor.offsetActive = false; editor.trimMode = false; editor.booleanOperation = null; editor.transformTool = null;
+    setup();
+    // Escape first leaves a sub-step such as pivot placement, then cancels.
+    editor.backToolSession.mockReturnValueOnce(true);
+    press("Escape");
+    expect(editor.cancel).not.toHaveBeenCalled();
+    press("Escape", { target: new ElementStub("BUTTON") });
+    expect(editor.cancel).toHaveBeenCalledOnce();
+    // Enter confirms Select Objects before applying.
+    editor.objectPicker = true;
+    press("Enter");
+    expect(editor.toggleObjectPicker).toHaveBeenCalledOnce();
+    expect(editor.applyToolSession).not.toHaveBeenCalled();
+    editor.objectPicker = false;
+    press("Enter");
+    expect(editor.applyToolSession).toHaveBeenCalledOnce();
+    expect(editor.finish).not.toHaveBeenCalled();
+    expect(press("a", { ctrlKey: true }).preventDefault).toHaveBeenCalled();
+    expect(editor.cancel).toHaveBeenCalledOnce();
+  }
+});
+
+test("Shift+M toggles measurement objects from the canvas only", () => {
+  press("M", { shiftKey: true });
+  expect(editor.toggleMeasurementObjects).toHaveBeenCalledOnce();
+  expect(editor.activateTransform).not.toHaveBeenCalled();
+  press("M", { shiftKey: true, target: new ElementStub("BUTTON") });
+  press("m", { shiftKey: true, ctrlKey: true });
+  expect(editor.toggleMeasurementObjects).toHaveBeenCalledOnce();
+  press("m");
+  expect(editor.activateTransform).toHaveBeenCalledWith("mirror");
+});
+
+test("1 and 2 pick object or segment selection; V and Shift+V cycle the select variants", () => {
+  press("1");
+  expect(editor.setMode).toHaveBeenLastCalledWith("select");
+  press("2");
+  expect(editor.setMode).toHaveBeenLastCalledWith("segment-select");
+  press("v");
+  expect(editor.cycle).toHaveBeenLastCalledWith("select", 1);
+  press("V", { shiftKey: true });
+  expect(editor.cycle).toHaveBeenLastCalledWith("select", -1);
+  vi.clearAllMocks();
+  // Shift+1 reports "!", modifiers and text fields keep their own meaning.
+  press("!", { shiftKey: true });
+  press("1", { ctrlKey: true });
+  press("2", { target: new ElementStub("INPUT", true) });
+  press("2", { repeat: true });
+  expect(editor.setMode).not.toHaveBeenCalled();
+});
+test("V still places the pivot during a transform", () => {
+  editor.transformTool = "rotate";
+  press("v");
+  expect(editor.beginPivotPlacement).toHaveBeenCalledOnce();
+  expect(editor.cycle).not.toHaveBeenCalled();
+});
+test("segment mode routes G, E, S, M, Ctrl+A, Ctrl+Shift+D, Delete and Escape to segments", () => {
+  editor.segmentMode = true;
+  editor.mode = "segment-select";
+  editor.selected = [];
+  editor.segmentSelection = [{}];
+  for (const key of ["g", "e", "s", "m", "b"]) press(key);
+  expect(editor.transformSegments.mock.calls).toEqual([["move"], ["rotate"], ["scale"], ["mirror"]]);
+  expect(editor.activateTransform).not.toHaveBeenCalled();
+  press("a", { ctrlKey: true });
+  expect(editor.selectAllSegments).toHaveBeenCalledOnce();
+  press("D", { ctrlKey: true, shiftKey: true });
+  expect(editor.separateSegments).toHaveBeenCalledOnce();
+  expect(editor.duplicate).not.toHaveBeenCalled();
+  press("Delete");
+  expect(editor.delete).toHaveBeenCalledOnce();
+  press("Escape");
+  expect(editor.setSegmentSelection).toHaveBeenCalledWith([]);
+  expect(editor.setMode).not.toHaveBeenCalled();
+  editor.segmentSelection = [];
+  press("Escape");
+  expect(editor.setMode).toHaveBeenCalledWith("select");
+});
+test("Ctrl+Shift+D does nothing outside segment mode", () => {
+  press("D", { ctrlKey: true, shiftKey: true });
+  expect(editor.separateSegments).not.toHaveBeenCalled();
+  expect(editor.duplicate).not.toHaveBeenCalled();
+});
+
+test("Escape during a segment transform returns to the segments", () => {
+  editor.segmentMode = true;
+  editor.segmentMoveActive = true;
+  editor.transformTool = "rotate";
+  editor.segmentSelection = [{}];
+  press("Escape");
+  expect(editor.cancel).toHaveBeenCalledOnce();
+  expect(editor.setMode).not.toHaveBeenCalled();
+  expect(editor.setSegmentSelection).not.toHaveBeenCalled();
 });

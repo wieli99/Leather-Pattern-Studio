@@ -1,4 +1,4 @@
-import { test, expect, vi, afterEach } from "vitest";
+import { describe, test, expect, vi, afterEach } from "vitest";
 import { DOCUMENT_VERSION, emptyDocument, parseProject, type Doc } from "../model/project";
 vi.mock("./core", () => ({
   Core: class {
@@ -40,14 +40,21 @@ vi.mock("./core", () => ({
 vi.mock("./persistence", () => ({
   ProjectFiles: class {},
   recovery: vi.fn(async () => undefined),
+  conflictCopyName: (name: string) => `copy of ${name}`,
 }));
 import { Controller } from "./controller";
+import type { TransformTool } from "./toolSessions";
+import { worldPoints } from "../model/geometry";
 function editor() {
   const e = new Controller();
   e.ready = true;
   e.grid = false;
   e.objects = false;
   return e;
+}
+/** Open a transform session directly, without the selection checks of activateTransform. */
+function openTransform(e: Controller, tool: TransformTool) {
+  e.transform = { tool, original: e.document, draft: null, numericBasis: null, mirror: { axis: null, line: null, hover: null } };
 }
 afterEach(() => vi.useRealTimers());
 test("a competing commit cancels Offset and preserves the property edit", async () => {
@@ -72,11 +79,11 @@ test("Offset previews copies, commits one undo step, and leaves the source uncha
   expect(e.offsetActive).toBe(true);
   expect(e.preview?.shapes).toHaveLength(2);
   e.setOffsetDistance(-3);
-  expect(e.offsetError).toBe("");
+  expect(e.offset?.error).toBe("");
   expect(e.preview?.shapes[1].points[0]).toEqual({x:3,y:3});
   e.setOffsetDistance(-30);
-  expect(e.offsetDraft).toBeNull();
-  expect(e.offsetError).toMatch(/Piece:/);
+  expect(e.offset?.draft).toBeNull();
+  expect(e.offset?.error).toMatch(/Piece:/);
   e.setOffsetDistance(-3);
   await e.applyOffset();
   expect(e.document.shapes).toHaveLength(2);
@@ -147,7 +154,7 @@ test("dragging an offset preview changes the shared distance and release keeps i
   e.pointerMove(end, false);
   e.pointerUp(end);
   expect(e.offsetDistance).toBeCloseTo(7);
-  expect(e.offsetDraft?.shapes).toHaveLength(4);
+  expect(e.offset?.draft?.shapes).toHaveLength(4);
   expect(e.document.shapes).toHaveLength(2);
   e.pointerDown(e.screen({x:40,y:-7}), 0, false, false);
   e.pointerMove(e.screen({x:40,y:-9}), false);
@@ -961,6 +968,22 @@ test("measurement modifier changes do not create document history", () => {
   expect(e.document).toBe(document);
 });
 
+test("hiding measurement objects is view-only and leaves saved visibility alone", () => {
+  const e = new Controller();
+  const measure = { id: "m", kind: "measurement", name: "M", points: [{ x: 0, y: 0 }, { x: 10, y: 0 }], radius: 0, rotation: 0, measurementOffset: 5 } as Doc["shapes"][number];
+  const line = { id: "l", kind: "line", name: "L", points: [{ x: 0, y: 5 }, { x: 10, y: 5 }], radius: 0, rotation: 0 } as Doc["shapes"][number];
+  e.document = { ...emptyDocument(), shapes: [measure, line] };
+  const document = e.document;
+  e.toggleMeasurementObjects();
+  expect(e.measurementObjectsHidden).toBe(true);
+  expect(e.isHidden("m")).toBe(true);
+  expect(e.isObjectHidden("m")).toBe(false);
+  expect(e.isHidden("l")).toBe(false);
+  expect(e.document).toBe(document);
+  e.toggleMeasurementObjects();
+  expect(e.isHidden("m")).toBe(false);
+});
+
 test("every grouped mode cycles both ways and remembers its last variant", async () => {
   const { variants } = await import("./construction");
   const e = editor();
@@ -1170,7 +1193,7 @@ test("corner drag previews independently, survives Ctrl release and cancels", ()
   };
   e.selected = ["r"];
   expect(e.cornerHandles()).toHaveLength(0);
-  e.transformTool = "corner";
+  openTransform(e, "corner");
   const h = e.cornerHandles()[0];
   e.pointerDown(e.screen(h.point), 0, false, false, true);
   expect(e.gesture?.kind).toBe("corner");
@@ -1215,7 +1238,7 @@ test("selecting a corner preserves a fractional radius without dragging", () => 
     ],
   };
   e.selected = ["r"];
-  e.transformTool = "corner";
+  openTransform(e, "corner");
   const h = e.cornerHandles()[0];
   e.pointerDown(e.screen(h.point), 0, false, false, true);
   e.updateCornerModifiers(false, false, false);
@@ -1278,7 +1301,7 @@ test("corner tool uses Ctrl over Shift and combines Alt with coarse steps", () =
     ],
   };
   e.selected = ["r"];
-  e.transformTool = "corner";
+  openTransform(e, "corner");
   const h = e.cornerHandles()[0],
     p = e.screen({ x: h.point.x + 2, y: h.point.y + 2 });
   e.pointerDown(e.screen(h.point), 0, false, false);
@@ -1316,7 +1339,7 @@ test("stitch previews, master settings, split, deletion and undo use document tr
   e.selected = ["stitched"];
   e.activateStitch();
   e.pointerMove(e.screen({ x: 0, y: 15 }), false);
-  expect(e.stitchHover?.edges).toEqual(["rectangle:2:edge:0"]);
+  expect(e.stitch.hover?.edges).toEqual(["rectangle:2:edge:0"]);
   expect(e.stitchGroups).toHaveLength(0);
   e.stitchClick({ x: 0, y: 15 }, false);
   await vi.waitFor(() => expect(e.stitchGroups).toHaveLength(1));
@@ -1698,7 +1721,7 @@ test("mirror activation waits for a target and cancellation clears the preview",
   expect(JSON.stringify(e.document)).toBe(original);
   e.cancel();
   expect(e.preview).toBeNull();
-  expect(e.mirrorAxis).toBeNull();
+  expect(e.transform).toBeNull();
   expect(JSON.stringify(e.document)).toBe(original);
 });
 
@@ -1741,7 +1764,7 @@ test("linking rejects unequal hole counts without changing memberships", async (
   e.stitchSelected = ["a", "b"];
   expect(e.stitchLinkReason).toContain("same number");
   await e.linkStitches();
-  expect(e.stitchError).toContain("same number");
+  expect(e.stitch.error).toContain("same number");
   expect(e.document.stitchLinks).toEqual([]);
 });
 
@@ -1873,12 +1896,12 @@ test("curved trim previews cancel, accumulate and commit as one undo step", asyn
   e.selected = [circle.id];
   e.activateTrim();
   e.pointerMove(e.screen({ x: 60, y: 40 }), false);
-  expect(e.trimHighlight!.length).toBeGreaterThan(2);
+  expect(e.trim!.highlight!.length).toBeGreaterThan(2);
   const beforeCut = e.uiSnapshot();
   e.pointerDown(e.screen({ x: 60, y: 40 }), 0, false, false);
   expect(e.uiSnapshot()).not.toBe(beforeCut);
-  expect(e.trimDraft!.shapes[0].kind).toBe("arc");
-  expect(e.trimDraft!.stitchGroups ?? []).toHaveLength(0);
+  expect(e.trim!.draft!.shapes[0].kind).toBe("arc");
+  expect(e.trim!.draft!.stitchGroups ?? []).toHaveLength(0);
   const validDraft = e.uiSnapshot();
   e.transformError = "Invalid geometry";
   expect(e.uiSnapshot()).not.toBe(validDraft);
@@ -1889,7 +1912,7 @@ test("curved trim previews cancel, accumulate and commit as one undo step", asyn
   e.activateTrim();
   e.pointerDown(e.screen({ x: 60, y: 40 }), 0, false, false);
   e.pointerDown(e.screen({ x: 20, y: 40 }), 0, false, false);
-  expect(e.trimDraft!.shapes).toHaveLength(1);
+  expect(e.trim!.draft!.shapes).toHaveLength(1);
   await e.applyTrim();
   expect(e.document.shapes).toHaveLength(1);
   await e.transact("undo");
@@ -2068,9 +2091,11 @@ test("hidden group outlines are excluded from mirror references", async () => {
   await e.commit({ version: 13, shapes: [{ id: "r", name: "Rectangle", kind: "rectangle", points: [{x: 20,y: 20}, {x: 100,y: 70}], radius: 0, rotation: 0 }] });
   e.selected = ["r"];
   const group = await e.newGroup(true);
-  e.transformOriginal = e.document;
+  openTransform(e, "mirror");
   expect(e.mirrorTargetAt({x: 20,y: 40})?.axis).toBe("edge");
+  e.cancel();
   await e.toggleGroupState(group!, "hidden");
+  openTransform(e, "mirror");
   expect(e.mirrorTargetAt({x: 20,y: 40})?.axis).not.toBe("edge");
 });
 
@@ -2078,7 +2103,7 @@ test("outline tools reject text without cancelling; Trim requires compatible tar
   const e = editor();
   e.document.shapes = [{ ...shape, id: "text", kind: "text", text: "Label" }, shape];
   e.selected = ["text"];
-  e.transformTool = "move";
+  openTransform(e, "move");
   expect(e.canTrim).toBe(false);
   expect(e.canStitch).toBe(false);
   e.activateTrim();
@@ -2341,7 +2366,7 @@ test("receiving-layer registration, detach, save and undo preserve hole position
  e.activateStitch(); e.stitchSelected=[group.id];
  e.beginStitchTransfer();
  e.updateStitchTransfer({x:250,y:5},true);
- e.stitchTransferPlacement!.phase="placed";
+ e.stitch.transferPlacement!.phase="placed";
  await e.placeStitchTransfer();
  expect(e.document.stitchTransfers).toHaveLength(1);
  const id=e.document.stitchTransfers![0].id;
@@ -2375,14 +2400,14 @@ test("a failed Apply retains the staged stitching session for correction",async(
  await e.commit({version:20,shapes:[shape],stitchGroups:[group]});
  e.activateStitch(); e.stitchSelected=[group.id];
  e.setStitchSettings({...group.settings,holeCount:3});
- const baseline=e.stitchOriginal;
+ const baseline=e.stitch.original;
  e.message="Worker refused the operation";
  vi.spyOn(e,"commit").mockResolvedValueOnce(false);
  await e.applyStitch();
  expect(e.stitchMode).toBe(true);
- expect(e.stitchOriginal).toBe(baseline);
+ expect(e.stitch.original).toBe(baseline);
  expect(e.stitchGroups[0].settings.holeCount).toBe(3);
- expect(e.stitchError).toContain("Worker refused");
+ expect(e.stitch.error).toContain("Worker refused");
 });
 
 test("Alt replaces, Alt+Shift adds object stitching, and transfer accepts multiple source pieces",async()=>{
@@ -2408,16 +2433,16 @@ test("transfer preview rotates with shared modifiers and places all eligible pie
  e.updateStitchTransfer({x:250,y:10},true);
  const pixel=e.screen({x:250,y:10});
  e.wheel(pixel,0,-100,true,{ctrlKey:true,altKey:true});
- expect(e.stitchTransferPlacement?.angle).toBe(0);
+ expect(e.stitch.transferPlacement?.angle).toBe(0);
  expect(e.zoom).toBeGreaterThan(3);
  e.wheel(pixel,0,100,true,{ctrlKey:true,altKey:true});
- expect(e.stitchTransferPlacement?.angle).toBe(0);
+ expect(e.stitch.transferPlacement?.angle).toBe(0);
  expect(e.stitchTransferPreview.transfers).toHaveLength(2);
- e.stitchTransferPlacement!.phase="placed";
+ e.stitch.transferPlacement!.phase="placed";
  await e.placeStitchTransfer();
  expect(e.document.stitchTransfers).toHaveLength(2);
  expect(e.revision).toBe(revision+1);
- expect(e.stitchTransferPlacement).toBeNull();
+ expect(e.stitch.transferPlacement).toBeNull();
  expect(e.message).toContain("backing");expect(e.message).toContain("lining");
  await e.transact("undo");expect(e.document.stitchTransfers ?? []).toHaveLength(0);
 });
@@ -2426,7 +2451,7 @@ test("Ctrl-click picks the painted area of a large hole at high zoom",async()=>{
  const e=editor(),{shape,group}=runFixture();group.settings.roundDiameter=5;
  await e.commit({version:21,shapes:[shape],stitchGroups:[group]});e.zoom=100;
  e.activateStitch();e.stitchClick({x:-2.4,y:5},false,false,true);
- expect(e.stitchHoleSelection).toEqual([{groupId:group.id,number:1}]);
+ expect(e.stitch.holeSelection).toEqual([{groupId:group.id,number:1}]);
 });
 
 test("a rejected transfer keeps staged edits and the preview without committing history",async()=>{
@@ -2437,13 +2462,13 @@ test("a rejected transfer keeps staged edits and the preview without committing 
  e.activateStitch();e.stitchSelected=[group.id];e.setStitchSettings({...group.settings,holeCount:3});
  e.beginStitchTransfer();e.updateStitchTransfer({x:250,y:10},true);
  expect(e.stitchTransferPreview.transfers.map(t=>t.masterId)).toEqual([group.id]);
- const revision=e.revision,baseline=e.stitchOriginal;
+ const revision=e.revision,baseline=e.stitch.original;
  const request=e.core.request.bind(e.core);
  vi.spyOn(e.core,"request").mockImplementation((op,...args)=>op==="commit" ? Promise.reject(Error("Worker refused")) : request(op,...args));
- e.stitchTransferPlacement!.phase="placed";
+ e.stitch.transferPlacement!.phase="placed";
  await e.placeStitchTransfer();
- expect(e.revision).toBe(revision);expect(e.stitchTransferPlacement).not.toBeNull();
- expect(e.stitchOriginal).toBe(baseline);expect(e.stitchGroups[0].settings.holeCount).toBe(3);
+ expect(e.revision).toBe(revision);expect(e.stitch.transferPlacement).not.toBeNull();
+ expect(e.stitch.original).toBe(baseline);expect(e.stitchGroups[0].settings.holeCount).toBe(3);
  expect(e.document.stitchTransfers ?? []).toHaveLength(0);
 });
 
@@ -2475,15 +2500,15 @@ test("contextual tools preview, switch without history, and apply once",async()=
  const revision=e.revision;
  e.activateStitch();e.stitchSelected=[group.id,second.id];
  await e.activateStitchTool("link");
- expect(e.stitchTool).toBe("link");expect(e.document.stitchLinks).toHaveLength(1);
+ expect(e.stitch.tool).toBe("link");expect(e.document.stitchLinks).toHaveLength(1);
  expect(e.revision).toBe(revision);
  await e.activateStitchTool("delete");
  expect(e.document.stitchLinks ?? []).toHaveLength(0);expect(e.stitchGroups).toHaveLength(0);
  expect(e.revision).toBe(revision);
- e.cancelStitchOperation();expect(e.stitchGroups).toHaveLength(2);expect(e.stitchTool).toBeNull();
+ e.cancelStitchOperation();expect(e.stitchGroups).toHaveLength(2);expect(e.stitch.tool).toBeNull();
  expect(e.stitchSelected).toEqual([group.id,second.id]);
  await e.activateStitchTool("link");await e.applyStitch();
- expect(e.revision).toBe(revision+1);expect(e.stitchTool).toBeNull();
+ expect(e.revision).toBe(revision+1);expect(e.stitch.tool).toBeNull();
  expect(e.stitchMode).toBe(true);expect(e.document.stitchLinks).toHaveLength(1);
  await e.transact("undo");expect(e.document.stitchLinks ?? []).toHaveLength(0);
 });
@@ -2494,7 +2519,7 @@ test("switching tools drops dimensions, while selecting an active tool keeps its
  e.activateStitch();e.stitchSelected=[group.id];e.setStitchSettings({...group.settings,spacing:4});
  await e.activateStitchTool("line");expect(e.stitchGroups[0].settings.spacing).toBe(4);
  await e.activateStitchTool("continue");expect(e.stitchGroups[0].settings.spacing).toBe(3.38);
- expect(e.stitchGroups).toHaveLength(2);expect(e.stitchTool).toBe("continue");
+ expect(e.stitchGroups).toHaveLength(2);expect(e.stitch.tool).toBe("continue");
  e.cancelStitchOperation();expect(e.stitchGroups).toHaveLength(1);
  expect(e.stitchToolReason("split")).toContain("full-length");
 });
@@ -2512,8 +2537,8 @@ test("split preview changes rebuild from the unsplit baseline and failed Apply r
  expect(e.stitchGroups).toHaveLength(2);
  const request=e.core.request.bind(e.core);
  vi.spyOn(e.core,"request").mockImplementation((op,...args)=>op==="commit" ? Promise.reject(Error("Refused")) : request(op,...args));
- await e.applyStitch();expect(e.stitchTool).toBe("split");expect(e.stitchGroups).toHaveLength(2);
- expect(e.stitchError).toContain("Refused");
+ await e.applyStitch();expect(e.stitch.tool).toBe("split");expect(e.stitchGroups).toHaveLength(2);
+ expect(e.stitch.error).toContain("Refused");
  e.cancelStitchOperation();expect(e.stitchGroups).toHaveLength(1);
 });
 
@@ -2523,10 +2548,10 @@ test("a geometry exception leaves the contextual operation cancellable without p
  const revision=e.revision;e.activateStitch();e.stitchSelected=[group.id];
  vi.spyOn(e,"deleteStitches").mockRejectedValueOnce(Error("Invalid continuation geometry"));
  await e.activateStitchTool("delete");
- expect(e.stitchError).toContain("Invalid continuation geometry");
- expect(e.stitchTool).toBe("delete");expect(e.stitchToolPending).toBe(false);
+ expect(e.stitch.error).toContain("Invalid continuation geometry");
+ expect(e.stitch.tool).toBe("delete");expect(e.stitchToolPending).toBe(false);
  expect(e.canApplyStitchTool).toBe(false);expect(e.stitchGroups).toHaveLength(1);expect(e.revision).toBe(revision);
- e.cancelStitchOperation();expect(e.stitchError).toBe("");expect(e.stitchSelected).toEqual([group.id]);
+ e.cancelStitchOperation();expect(e.stitch.error).toBe("");expect(e.stitchSelected).toEqual([group.id]);
 });
 
 test("merge accepts three lines in selection order and refuses a disconnected intermediate chain",async()=>{
@@ -2537,9 +2562,9 @@ test("merge accepts three lines in selection order and refuses a disconnected in
  const groups=stitchEdges(shape).map((edge,i)=>({id:`line${i}`,shapeId:shape.id,edges:[edge.key],side:1 as const,closed:false,settings:{...defaultStitchSettings,inset:0}}));
  await e.commit({version:21,shapes:[shape],stitchGroups:groups});
  e.activateStitch();e.stitchSelected=groups.map(g=>g.id);await e.activateStitchTool("merge");
- expect(e.stitchError).toBe("");expect(e.stitchGroups).toHaveLength(1);expect(e.stitchGroups[0].edges).toHaveLength(3);
+ expect(e.stitch.error).toBe("");expect(e.stitchGroups).toHaveLength(1);expect(e.stitchGroups[0].edges).toHaveLength(3);
  e.cancelStitchOperation();e.stitchSelected=[groups[0].id,groups[2].id,groups[1].id];
- await e.activateStitchTool("merge");expect(e.stitchError).toMatch(/connected/);expect(e.stitchGroups).toHaveLength(3);
+ await e.activateStitchTool("merge");expect(e.stitch.error).toMatch(/connected/);expect(e.stitchGroups).toHaveLength(3);
 });
 
 test("transfer preview and render document reuse one immutable result per pose",async()=>{
@@ -2558,10 +2583,10 @@ test("Continue run stages an invalid default gap for correction and keeps Auto a
  group.settings.spacing=40;
  await e.commit({version:21,shapes:[shape],stitchGroups:[group]});e.activateStitch();e.stitchSelected=[group.id];
  await e.activateStitchTool("continue");
- expect(e.stitchGroups).toHaveLength(2);e.setContinuationGap(100);expect(e.stitchError).not.toBe("");
- e.setContinuationGap(5);await vi.waitFor(()=>expect(e.stitchError).toBe(""));
+ expect(e.stitchGroups).toHaveLength(2);e.setContinuationGap(100);expect(e.stitch.error).not.toBe("");
+ e.setContinuationGap(5);await vi.waitFor(()=>expect(e.stitch.error).toBe(""));
  const continued=e.stitchGroups[1];e.setStitchSettings({...continued.settings,spacing:5,holeCount:undefined});
- expect(e.stitchError).toBe("");expect(e.stitchGeometry(shape,e.stitchGroups[1]).holes.length).toBeGreaterThan(1);
+ expect(e.stitch.error).toBe("");expect(e.stitchGeometry(shape,e.stitchGroups[1]).holes.length).toBeGreaterThan(1);
 });
 
 test("pointer bursts coalesce and a cancelled placement rejects queued input",async()=>{
@@ -2570,8 +2595,8 @@ test("pointer bursts coalesce and a cancelled placement rejects queued input",as
  const callbacks:FrameRequestCallback[]=[];vi.stubGlobal("requestAnimationFrame",(cb:FrameRequestCallback)=>{callbacks.push(cb);return 1;});
  try {
   e.queueStitchTransferPointer({x:20,y:20},true);e.queueStitchTransferPointer({x:30,y:30},true);
-  expect(callbacks).toHaveLength(1);callbacks.shift()!(0);expect(e.stitchTransferPlacement?.center).toEqual({x:30,y:30});
-  e.queueStitchTransferPointer({x:40,y:40},true);e.cancelStitchOperation();callbacks.shift()!(0);expect(e.stitchTransferPlacement).toBeNull();
+  expect(callbacks).toHaveLength(1);callbacks.shift()!(0);expect(e.stitch.transferPlacement?.center).toEqual({x:30,y:30});
+  e.queueStitchTransferPointer({x:40,y:40},true);e.cancelStitchOperation();callbacks.shift()!(0);expect(e.stitch.transferPlacement).toBeNull();
  }finally{vi.unstubAllGlobals();}
 });
 
@@ -2581,13 +2606,13 @@ test("transfer left-click stages, freezes and repositions without history until 
  await e.commit({version:21,shapes:[shape,receiver],stitchGroups:[group]});const revision=e.revision;
  e.activateStitch();e.stitchSelected=[group.id];e.beginStitchTransfer();
  expect(e.canApplyStitchTool).toBe(false);
- await e.placeStitchTransfer();expect(e.revision).toBe(revision);expect(e.stitchTransferPlacement?.phase).toBe("hover");
- e.stitchClick({x:250,y:10},false,true);expect(e.stitchTransferPlacement?.phase).toBe("placed");
+ await e.placeStitchTransfer();expect(e.revision).toBe(revision);expect(e.stitch.transferPlacement?.phase).toBe("hover");
+ e.stitchClick({x:250,y:10},false,true);expect(e.stitch.transferPlacement?.phase).toBe("placed");
  expect(e.revision).toBe(revision);expect(e.document.stitchTransfers ?? []).toHaveLength(0);
- e.queueStitchTransferPointer({x:50,y:50},true);expect(e.stitchTransferPlacement?.center).toEqual({x:250,y:10});
- e.wheel({x:10,y:10},0,100,false,{altKey:true});expect(e.stitchTransferPlacement?.center).toEqual({x:250,y:10});
- const angle=e.stitchTransferPlacement!.angle;e.wheel({x:50,y:50},0,-100,true);
- expect(e.stitchTransferPlacement?.angle).toBe(angle);expect(e.stitchTransferPlacement?.center).toEqual({x:250,y:10});
+ e.queueStitchTransferPointer({x:50,y:50},true);expect(e.stitch.transferPlacement?.center).toEqual({x:250,y:10});
+ e.wheel({x:10,y:10},0,100,false,{altKey:true});expect(e.stitch.transferPlacement?.center).toEqual({x:250,y:10});
+ const angle=e.stitch.transferPlacement!.angle;e.wheel({x:50,y:50},0,-100,true);
+ expect(e.stitch.transferPlacement?.angle).toBe(angle);expect(e.stitch.transferPlacement?.center).toEqual({x:250,y:10});
  e.stitchClick({x:255,y:15},false,true);expect(e.document.stitchTransfers ?? []).toHaveLength(0);
  await e.applyStitch();expect(e.revision).toBe(revision+1);expect(e.document.stitchTransfers).toHaveLength(1);
 });
@@ -2621,12 +2646,12 @@ test("focus loss preserves construction points and locks without committing", ()
 test("focus loss preserves stitching sessions and their draft", () => {
   const e = editor();
   e.activateStitch();
-  const original = e.stitchOriginal;
-  const draft = e.stitchDraft;
+  const original = e.stitch.original;
+  const draft = e.stitch.draft;
   e.pauseGesture();
   expect(e.stitchMode).toBe(true);
-  expect(e.stitchOriginal).toBe(original);
-  expect(e.stitchDraft).toBe(draft);
+  expect(e.stitch.original).toBe(original);
+  expect(e.stitch.draft).toBe(draft);
 });
 
 test("a rejected property preview cannot overwrite the status after its field commits", async () => {
@@ -2736,7 +2761,7 @@ test("multi-source transfers preserve hole distances under shared rotation and u
  await e.commit({...emptyDocument(),shapes:[shape,other,receiver],stitchGroups:[group,second]});
  const before=[e.stitchGeometry(shape,group).holes[0].point,e.stitchGeometry(other,second).holes[0].point];
  e.activateStitch();e.stitchSelected=[group.id,second.id];e.beginStitchTransfer();
- e.stitchTransferPlacement!.angle=47;e.updateStitchTransfer({x:300,y:50},true);
+ e.stitch.transferPlacement!.angle=47;e.updateStitchTransfer({x:300,y:50},true);
  const transfers=e.stitchTransferPreview.transfers;
  expect(transfers).toHaveLength(2);
  const after=transfers.map(t=>receivingStitches(e.document,t).geometry.holes[0].point);
@@ -2934,7 +2959,7 @@ test("subtract single target picks cutters, cancels, commits holes, and undoes a
  await e.commit({...e.document,shapes:[rect("base",0,30),rect("cut",10,5),rect("other",50,10)]});
  e.selected=["base"];const revision=e.revision;
  e.activateBoolean("subtract");
- expect(e.booleanPicker).toBe("cutters");expect(e.trimDraft).toBeNull();
+ expect(e.boolean?.picker).toBe("cutters");expect(e.trim?.draft).toBeNull();
  e.pointerDown(e.screen({x:12,y:12}),0,false,false);expect(e.preview!.shapes[0].contours).toHaveLength(2);
  expect(e.revision).toBe(revision);
  e.cancel();expect(e.selected).toEqual(["base"]);expect(e.document.shapes).toHaveLength(3);
@@ -2950,10 +2975,10 @@ test("empty intersection consumes inputs and target picking retains the new targ
  const rect=(id:string,x:number)=>({id,name:id,kind:"rectangle" as const,points:[{x,y:0},{x:x+10,y:10}],radius:0,rotation:0});
  await e.commit({...e.document,shapes:[rect("a",0),rect("b",20)]});
  e.selected=["b","a"];e.activateBoolean("intersect");
- expect(e.booleanTarget).toBe("a");expect(e.booleanEmpty).toBe(true);
+ expect(e.boolean?.target).toBe("a");expect(e.boolean?.empty).toBe(true);
  await e.applyTrim();expect(e.document.shapes).toHaveLength(0);expect(e.selected).toEqual([]);
  await e.transact("undo");e.selected=["a","b"];e.activateBoolean("subtract");
- e.booleanPicker="target";e.pickBoolean("b");expect(e.booleanCutters).toEqual(["a"]);
+ e.boolean!.picker="target";e.pickBoolean("b");expect(e.boolean?.cutters).toEqual(["a"]);
  await e.applyTrim();expect(e.selected).toEqual(["b"]);expect(e.document.shapes[0].id).toBe("b");
 });
 
@@ -2982,11 +3007,11 @@ test("Join starts from one open path and previews additions without committing",
   const revision=e.revision;
   e.activateMerge();
   expect(e.booleanLabel).toBe("Join");
-  expect(e.booleanPicker).toBe("cutters");
-  expect(e.booleanError).toBe("");
+  expect(e.boolean?.picker).toBe("cutters");
+  expect(e.boolean?.error).toBe("");
   e.pickBoolean("c");
-  expect(e.booleanError).toContain("connected chain");
-  expect(e.trimDraft).toBeNull();
+  expect(e.boolean?.error).toContain("connected chain");
+  expect(e.trim?.draft).toBeNull();
   e.removeBooleanOperand("c");
   e.pickBoolean("b");
   expect(e.preview!.shapes[0].kind).toBe("polyline");
@@ -3003,13 +3028,13 @@ test("target picker keeps its live preview and permits applying",async()=>{
   e.selected=["a","b"];e.activateMerge();
   const before=e.revision, preview=JSON.stringify(e.preview);
   e.setBooleanPicker("target");
-  expect(e.booleanPicker).toBe("target");
+  expect(e.boolean?.picker).toBe("target");
   expect(JSON.stringify(e.preview)).toBe(preview);
   expect(e.revision).toBe(before);
   e.pickBoolean("b");
-  expect(e.booleanTarget).toBe("b");expect(e.booleanCutters).toEqual(["a"]);
+  expect(e.boolean?.target).toBe("b");expect(e.boolean?.cutters).toEqual(["a"]);
   expect(e.active.map(s=>s.id)).toEqual(["b"]);
-  expect(e.booleanPicker).toBe("cutters");expect(e.preview).not.toBeNull();
+  expect(e.boolean?.picker).toBe("cutters");expect(e.preview).not.toBeNull();
   await e.applyTrim();expect(e.selected).toEqual(["b"]);
   await e.transact("undo");expect(e.document.shapes).toHaveLength(2);
 });
@@ -3061,7 +3086,7 @@ test("compound Offset activation creates a preview and cancellation leaves the o
   const e=editor();await e.commit({...e.document,shapes:[shape]});e.selected=[shape.id];
   const before=JSON.stringify(e.document);
   expect(e.canOffset).toBe(true);e.activateOffset();
-  expect(e.offsetError).toBe("");expect(e.preview!.shapes).toHaveLength(2);
+  expect(e.offset?.error).toBe("");expect(e.preview!.shapes).toHaveLength(2);
   expect(e.preview!.shapes[1].kind).toBe("compound");
   e.cancel();expect(JSON.stringify(e.document)).toBe(before);
 });
@@ -3164,10 +3189,10 @@ test("Trim only highlights selected outlines and keeps unselected crossings", as
   e.selected=["a"];
   e.activateTrim();
   e.pointerMove(e.screen({x:50,y:20}),false);
-  expect(e.trimHighlight).toBeNull();
+  expect(e.trim?.highlight).toBeNull();
   e.pointerDown(e.screen({x:25,y:0}),0,false,false);
-  expect(e.trimDraft!.shapes.find(s=>s.id==="b")).toEqual(b);
-  expect(e.trimDraft!.shapes.find(s=>s.id==="a")!.points[0].x).toBeCloseTo(50);
+  expect(e.trim!.draft!.shapes.find(s=>s.id==="b")).toEqual(b);
+  expect(e.trim!.draft!.shapes.find(s=>s.id==="a")!.points[0].x).toBeCloseTo(50);
   e.cancel();
   expect(e.selected).toEqual(["a"]);
 });
@@ -3195,10 +3220,10 @@ test("canvas selection uses plain replacement and Shift toggling while operation
   e.selected=["a","b"];
   e.activateTrim();
   e.pointerDown(e.screen({x:50,y:0}),0,false,false);
-  expect(e.trimDraft!.shapes.map(s=>s.id)).toEqual(["b"]);
+  expect(e.trim!.draft!.shapes.map(s=>s.id)).toEqual(["b"]);
   e.toggleObjectPicker();
   e.pickToolObject("a",true);
-  expect(e.trimDraft!.shapes.map(s=>s.id)).toEqual(["a","b"]);
+  expect(e.trim!.draft!.shapes.map(s=>s.id)).toEqual(["a","b"]);
   e.pickToolObject("b");
   expect(e.selected).toEqual(["b"]);
   e.pickToolObject("a",true);
@@ -3363,7 +3388,7 @@ test("outward corner dragging crosses rounding through zero into chamfer and can
   const e = editor();
   e.document = {version:23, shapes:[{id:"r",name:"Rectangle",kind:"rectangle",points:[{x:0,y:0},{x:40,y:20}],radius:3,rotation:0}]};
   e.selected = ["r"];
-  e.transformTool = "corner";
+  openTransform(e, "corner");
   const h = e.cornerHandles()[0];
   e.pointerDown(e.screen(h.point),0,false,false,false);
   e.pointerMove(e.screen({x:h.point.x-8,y:h.point.y-8}),false,false,false);
@@ -3724,4 +3749,789 @@ test('vector import rejects stale, empty, invalid, and non-model imports atomica
   result.tree=[{kind:'object',id:'bad'}];
   expect(await e.insertVector(result,'Invalid',source)).toBe(false);
   expect(e.revision).toBe(0);expect(e.document.shapes).toHaveLength(0);
+});
+test("hidden objects never become snap or alignment targets on the canvas", async () => {
+  const e = editor();
+  e.objects = true;
+  const shape = { id: "piece", name: "Piece", kind: "rectangle" as const,
+    points: [{x:0,y:0},{x:80,y:40}], radius:0, rotation:0 };
+  await e.commit({ ...emptyDocument(), shapes: [shape] });
+  // Near the top edge's alignment lines but outside the edge snap tolerance.
+  const near = { x: 40.5, y: -5 };
+  e.snap(near);
+  expect(e.smartGuides.map(g => g.objectId)).toContain("piece");
+  await e.commit({ ...e.document, shapes: [{ ...shape, hidden: true }] });
+  for (const point of [near, { x: 40, y: 0 }, { x: 0, y: 0 }]) {
+    expect(e.snap(point)).toEqual(point);
+    expect(e.smartGuides).toEqual([]);
+    expect(e.snapTarget).toBeNull();
+  }
+});
+test("hovering an object-panel row reveals only its hidden objects", async () => {
+  const e = editor();
+  const rect = (id: string, hidden = false) => ({ id, name: id, kind: "rectangle" as const,
+    points: [{x:0,y:0},{x:10,y:10}], radius:0, rotation:0, hidden });
+  await e.commit({ ...emptyDocument(), shapes: [rect("a", true), rect("b"), rect("c")],
+    objectTree: [
+      { kind: "group", id: "g", name: "Group", children: [{ kind: "object", id: "a" }, { kind: "object", id: "b" }] },
+      { kind: "group", id: "h", name: "Hidden", hidden: true, children: [{ kind: "object", id: "c" }] },
+    ] });
+  const ids = () => e.panelHoverHidden.map(s => s.id);
+  expect(ids()).toEqual([]);
+  e.setPanelHover("a");
+  expect(ids()).toEqual(["a"]);
+  e.setPanelHover("b");
+  expect(ids()).toEqual([]);
+  e.setPanelHover("g");
+  expect(ids()).toEqual(["a"]);
+  e.setPanelHover("h");
+  expect(ids()).toEqual(["c"]);
+  e.setPanelHover("c");
+  expect(ids()).toEqual(["c"]);
+  e.setPanelHover();
+  expect(ids()).toEqual([]);
+});
+
+test("panel state toggles apply the clicked result to every selected item", async () => {
+  const e = editor();
+  await e.commit({ version: 13, shapes: ["a", "b", "c", "d"].map((id, i) => ({ id, name: id, kind: "rectangle", points: [{x: i * 20,y: 0}, {x: i * 20 + 10,y: 10}], radius: 0, rotation: 0 })) });
+  e.selected = ["c"];
+  const group = await e.newGroup(true);
+  await e.toggleObjectState("a", "locked");
+  e.selectedGroups = [group!]; e.selected = ["a", "b", "c"];
+  await e.toggleObjectState("b", "locked");
+  expect(["a", "b", "c"].map(id => e.isLocked(id))).toEqual([true, true, true]);
+  expect(e.document.shapes.find(s => s.id === "c")?.locked).toBeFalsy();
+  expect(e.isLocked("d")).toBe(false);
+  await e.toggleObjectState("a", "locked");
+  expect(["a", "b", "c"].map(id => e.isLocked(id))).toEqual([false, false, false]);
+  // Clicking an unselected item only affects that item.
+  await e.toggleObjectState("d", "hidden");
+  expect(["a", "b", "c", "d"].map(id => e.isHidden(id))).toEqual([false, false, false, true]);
+  expect(e.selected).toEqual(["a", "b", "c"]);
+  await e.toggleGroupState(group!, "hidden");
+  expect(["a", "b", "c"].map(id => e.isHidden(id))).toEqual([true, true, true]);
+  expect(e.selected).toEqual(["a", "b", "c"]);
+  expect(e.selectedGroups).toEqual([group]);
+  await e.toggleObjectState("a", "hidden");
+  expect(["a", "b", "c"].map(id => e.isHidden(id))).toEqual([false, false, false]);
+  await e.toggleObjectState("a", "hidden");
+  await e.transact("undo");
+  expect(e.isHidden("a")).toBe(false);
+});
+
+test("Alt eye clicks show only the selection or the clicked item", async () => {
+  const e = editor();
+  await e.commit({ version: 13, shapes: ["a", "b", "c", "d"].map((id, i) => ({ id, name: id, kind: "rectangle", points: [{x: i * 20,y: 0}, {x: i * 20 + 10,y: 10}], radius: 0, rotation: 0 })) });
+  e.selected = ["b", "c"];
+  const group = await e.newGroup(true);
+  await e.toggleGroupState(group!, "hidden");
+  e.selected = ["a", "b"]; e.selectedGroups = [];
+  await e.toggleObjectState("a", "hidden");
+  await e.toggleObjectState("a", "hidden", true);
+  expect(["a", "b", "c", "d"].map(id => e.isHidden(id))).toEqual([false, false, true, true]);
+  expect(e.selected).toEqual(["a", "b"]);
+  // Alt-clicking again while everything else is hidden reveals all objects.
+  await e.toggleObjectState("b", "hidden", true);
+  expect(["a", "b", "c", "d"].map(id => e.isHidden(id))).toEqual([false, false, false, false]);
+  expect(e.tree.some(n => n.kind === "group" && n.hidden)).toBe(false);
+  await e.toggleObjectState("d", "hidden", true);
+  expect(["a", "b", "c", "d"].map(id => e.isHidden(id))).toEqual([true, true, true, false]);
+  expect(e.selected).toEqual(["a", "b"]);
+  e.selected = [];
+  await e.toggleGroupState(group!, "hidden", true);
+  expect(["a", "b", "c", "d"].map(id => e.isHidden(id))).toEqual([true, false, false, true]);
+  await e.toggleGroupState(group!, "hidden", true);
+  expect(["a", "b", "c", "d"].map(id => e.isHidden(id))).toEqual([false, false, false, false]);
+});
+
+describe("segment selection", () => {
+  const line = (id: string, a: [number, number], b: [number, number]) => ({
+    id, name: id, kind: "line" as const,
+    points: [{ x: a[0], y: a[1] }, { x: b[0], y: b[1] }], radius: 0, rotation: 0,
+  });
+  // A horizontal target cut into three spans by two vertical lines.
+  async function crossed() {
+    const e = editor();
+    await e.commit({ ...emptyDocument(), shapes: [line("target", [0, 0], [30, 0]), line("cut1", [10, -5], [10, 5]), line("cut2", [20, -5], [20, 5])] });
+    e.setMode("segment-select");
+    return e;
+  }
+  const at = (e: Controller, x: number, y: number) => e.screen({ x, y });
+  function click(e: Controller, x: number, y: number, shift = false, ctrl = false) {
+    e.pointerDown(at(e, x, y), 0, shift, false, ctrl);
+    e.pointerUp(at(e, x, y), false, shift, ctrl);
+  }
+
+  test("click, Shift-click and empty clicks select segments; V cycles back to objects", async () => {
+    const e = await crossed();
+    expect(e.selected).toEqual([]);
+    e.pointerMove(at(e, 15, 0.2), false);
+    expect(e.segmentHover?.shapeId).toBe("target");
+    click(e, 15, 0);
+    expect(e.segmentSelection.map(s => [s.shapeId, s.points[0], s.points.at(-1)])).toEqual([["target", { x: 10, y: 0 }, { x: 20, y: 0 }]]);
+    click(e, 25, 0, true);
+    expect(e.segmentSelection).toHaveLength(2);
+    click(e, 25, 0, true);
+    expect(e.segmentSelection).toHaveLength(1);
+    click(e, 50, 50);
+    expect(e.segmentSelection).toEqual([]);
+    e.cycle("select", 1);
+    expect(e.mode).toBe("select");
+    e.cycle("select", -1);
+    expect(e.mode).toBe("segment-select");
+  });
+
+  test("marquee selects contained segments, Ctrl includes crossing ones", async () => {
+    const e = await crossed();
+    const drag = (from: [number, number], to: [number, number], ctrl = false) => {
+      e.pointerDown(at(e, ...from), 0, false, false, ctrl);
+      e.pointerMove(at(e, ...to), false, ctrl);
+      e.pointerUp(at(e, ...to), false, false, ctrl);
+    };
+    // Start points stay beyond the 8 px pick tolerance so the drags start marquees.
+    drag([7, -3], [23, 3]);
+    expect(e.segmentSelection.map(s => s.shapeId)).toEqual(["target"]);
+    drag([13, -3], [17, 3]);
+    expect(e.segmentSelection).toEqual([]);
+    drag([13, -3], [17, 3], true);
+    expect(e.segmentSelection.map(s => s.shapeId)).toEqual(["target"]);
+    await e.selectAllSegments();
+    expect(e.segmentSelection).toHaveLength(7);
+  });
+
+  test("locked and hidden shapes have no selectable segments", async () => {
+    const e = await crossed();
+    await e.commit({ ...e.document, shapes: e.document.shapes.map(s => s.id === "target" ? { ...s, locked: true } : s.id === "cut1" ? { ...s, hidden: true } : s) });
+    click(e, 15, 0);
+    expect(e.segmentSelection).toEqual([]);
+    e.selectAllSegments();
+    expect(e.segmentSelection.every(s => s.shapeId === "cut2")).toBe(true);
+  });
+
+  test("Delete removes only the selected segment in one undo step", async () => {
+    const e = await crossed();
+    const original = JSON.stringify(e.document.shapes);
+    click(e, 15, 0);
+    e.delete();
+    await vi.waitFor(() => expect(e.document.shapes).toHaveLength(4));
+    const pieces = e.document.shapes.filter(s => s.name === "target").map(s => s.points);
+    expect(pieces).toEqual(expect.arrayContaining([[{ x: 0, y: 0 }, { x: 10, y: 0 }], [{ x: 20, y: 0 }, { x: 30, y: 0 }]]));
+    expect(e.segmentSelection).toEqual([]);
+    expect(e.mode).toBe("segment-select");
+    e.cancel();
+    await e.transact("undo");
+    expect(JSON.stringify(e.document.shapes)).toBe(original);
+  });
+
+  test("Separate keeps the segment in its source group and stays in segment mode", async () => {
+    const e = await crossed();
+    await e.commit({ ...e.document, objectTree: [{ kind: "group", id: "g", name: "G", children: [{ kind: "object", id: "target" }] }, { kind: "object", id: "cut1" }, { kind: "object", id: "cut2" }] });
+    click(e, 15, 0);
+    await e.separateSegments();
+    expect(e.mode).toBe("segment-select");
+    expect(e.selected).toEqual([]);
+    expect(e.segmentSelection).toHaveLength(1);
+    const id = e.segmentSelection[0].shapeId;
+    expect(id).not.toBe("target");
+    expect(e.document.shapes.find(s => s.id === id)?.points).toEqual([{ x: 10, y: 0 }, { x: 20, y: 0 }]);
+    const group = e.document.objectTree?.find(n => n.id === "g");
+    // The far remainder of the target is a new object too; all stay in the group.
+    const children = group?.kind === "group" ? group.children.map(c => c.id) : [];
+    expect(children).toHaveLength(3);
+    expect(children).toContain(id);
+    expect(children.at(-1)).toBe("target");
+  });
+
+  test("Duplicate leaves the source whole and offsets the copy", async () => {
+    const e = await crossed();
+    click(e, 15, 0);
+    await e.duplicate();
+    expect(e.mode).toBe("segment-select");
+    expect(e.document.shapes.find(s => s.id === "target")?.points).toEqual([{ x: 0, y: 0 }, { x: 30, y: 0 }]);
+    const copy = e.document.shapes.find(s => s.id === e.segmentSelection[0].shapeId)!;
+    expect(copy.points).toEqual([{ x: 20, y: 10 }, { x: 30, y: 10 }]);
+    expect(copy.name).toBe("target copy");
+  });
+
+  test("dragging a segment selects it without moving it, as in object selection", async () => {
+    const e = await crossed();
+    const original = JSON.stringify(e.document);
+    click(e, 5, 0);
+    click(e, 15, 0, true);
+    expect(e.segmentSelection).toHaveLength(2);
+    // Pressing a selected segment replaces the selection, like clicking an object.
+    e.pointerDown(at(e, 15, 0), 0, false, false);
+    e.pointerMove(at(e, 15, 20), false);
+    e.pointerUp(at(e, 15, 20), false);
+    expect(e.gesture).toBeNull();
+    expect(e.preview).toBeNull();
+    expect(JSON.stringify(e.document)).toBe(original);
+    expect(e.segmentSelection.map(s => s.points[0])).toEqual([{ x: 10, y: 0 }]);
+  });
+
+  test("Alt-click inserts an anchor and stays in segment mode", async () => {
+    const e = await crossed();
+    expect(e.anchorIndicator).toBeNull();
+    e.pointerMove(at(e, 25, 0), true);
+    expect(e.anchorIndicator!.x).toBeCloseTo(25, 4);
+    e.pointerDown(at(e, 25, 0), 0, false, true);
+    await vi.waitFor(() => expect(e.document.shapes.find(s => s.id === "target")!.points).toHaveLength(3));
+    expect(e.mode).toBe("segment-select");
+    // The new anchor splits the last span into two segments.
+    click(e, 22, 0);
+    expect(e.segmentSelection).toHaveLength(1);
+    expect(e.segmentSelection[0].points[0]).toEqual({ x: 20, y: 0 });
+    expect(e.segmentSelection[0].points.at(-1)!.x).toBeCloseTo(25, 4);
+  });
+
+  test("S and M resize and mirror detached segments in segment mode", async () => {
+    const e = await crossed();
+    click(e, 15, 0);
+    await e.transformSegments("scale");
+    expect(e.transformTool).toBe("scale");
+    expect(e.mode).toBe("segment-select");
+    e.setTransformValues({ sx: 2, sy: 2 });
+    await e.applyTransform();
+    expect(e.mode).toBe("segment-select");
+    const scaled = e.document.shapes.find(s => s.id === e.segmentSelection[0].shapeId)!;
+    expect(worldPoints(scaled).map(p => p.x).sort((a, b) => a - b)).toEqual([5, 25]);
+    // Mirror without an axis leaves the segments attached.
+    const before = JSON.stringify(e.document);
+    await e.transformSegments("mirror");
+    expect(e.transformTool).toBe("mirror");
+    await e.applyTransform();
+    expect(JSON.stringify(e.document)).toBe(before);
+    expect(e.mode).toBe("segment-select");
+  });
+
+  test("G moves detached segments exactly; Esc returns to the untouched segments", async () => {
+    const e = await crossed();
+    const original = JSON.stringify(e.document);
+    click(e, 15, 0);
+    await e.moveSegments();
+    expect(e.transformTool).toBe("move");
+    expect(e.segmentMoveActive).toBe(true);
+    // The segment tool stays active and object-only tools stay unavailable.
+    expect(e.mode).toBe("segment-select");
+    expect(e.canTrim).toBe(false);
+    expect(e.canOffset).toBe(false);
+    expect(e.canJoin).toBe(false);
+    expect(e.canStartTransform("scale")).toBe(false);
+    expect(e.selectionToolsAvailable).toBe(false);
+    e.setTransformValues({ x: 0, y: 7 });
+    const moved = e.preview!.shapes.find(s => s.id === e.selected[0])!;
+    expect(moved.points).toEqual([{ x: 10, y: 7 }, { x: 20, y: 7 }]);
+    // Switching to Rotate restarts from the untouched segments.
+    await e.rotateSegments();
+    expect(e.transformTool).toBe("rotate");
+    expect(e.mode).toBe("segment-select");
+    expect(e.transformValues.y).toBe(0);
+    e.cancel();
+    expect(e.mode).toBe("segment-select");
+    expect(e.transformTool).toBeNull();
+    expect(e.segmentSelection).toHaveLength(1);
+    expect(JSON.stringify(e.document)).toBe(original);
+    // Applying without any movement keeps the segment attached.
+    await e.moveSegments();
+    await e.applyTransform();
+    expect(JSON.stringify(e.document)).toBe(original);
+    expect(e.mode).toBe("segment-select");
+    expect(e.segmentSelection).toHaveLength(1);
+    await e.moveSegments();
+    e.setTransformValues({ x: 0, y: 7 });
+    await e.applyTransform();
+    expect(e.mode).toBe("segment-select");
+    expect(e.document.shapes.find(s => s.id === e.segmentSelection[0].shapeId)?.points).toEqual([{ x: 10, y: 7 }, { x: 20, y: 7 }]);
+    expect(e.document.shapes.find(s => s.id === "target")?.points).toEqual([{ x: 0, y: 0 }, { x: 10, y: 0 }]);
+  });
+
+  test("E rotates detached segments about their centre and stays in segment mode", async () => {
+    const e = await crossed();
+    click(e, 15, 0);
+    await e.rotateSegments();
+    expect(e.transformTool).toBe("rotate");
+    e.setTransformValues({ angle: 90 });
+    await e.applyTransform();
+    expect(e.mode).toBe("segment-select");
+    const rotated = e.document.shapes.find(s => s.id === e.segmentSelection[0].shapeId)!;
+    const ends = worldPoints(rotated).map(p => ({ x: Math.round(p.x * 1e6) / 1e6, y: Math.round(p.y * 1e6) / 1e6 }));
+    expect(ends).toEqual(expect.arrayContaining([{ x: 15, y: -5 }, { x: 15, y: 5 }]));
+  });
+
+  test("hovering in a selection tool shows no snap guides", async () => {
+    const e = await crossed();
+    e.objects = true;
+    for (const mode of ["select", "segment-select"] as const) {
+      e.setMode(mode);
+      e.pointerMove(at(e, 10, 2), false);
+      expect(e.smartGuides).toEqual([]);
+      expect(e.snapTarget).toBeNull();
+    }
+  });
+
+  test("selections lapse when the document changes", async () => {
+    const e = await crossed();
+    click(e, 15, 0);
+    await e.commit({ ...e.document, shapes: [...e.document.shapes, line("extra", [0, 30], [10, 30])] });
+    expect(e.segmentSelection).toEqual([]);
+    click(e, 15, 0);
+    e.setMode("rectangle");
+    e.setMode("segment-select");
+    expect(e.segmentSelection).toEqual([]);
+  });
+});
+describe("Align and distribute", () => {
+  const rect = (id: string, x: number, y: number, w: number, h: number) =>
+    ({ id, name: id, kind: "rectangle" as const, points: [{ x, y }, { x: x + w, y: y + h }], radius: 0, rotation: 0 });
+  const edge = (doc: { shapes: { id: string }[] }, id: string, axis: "x" | "y") =>
+    Math.min(...worldPoints(doc.shapes.find(s => s.id === id) as never).map(p => p[axis]));
+  const lefts = (doc: { shapes: { id: string }[] }, ids: string[]) => ids.map(id => edge(doc, id, "x"));
+  const tops = (doc: { shapes: { id: string }[] }, ids: string[]) => ids.map(id => edge(doc, id, "y"));
+
+  test("choices preview from the original until Apply commits one undo step", async () => {
+    const e = editor();
+    await e.commit({ ...emptyDocument(), shapes: [rect("a", 10, 0, 10, 10), rect("b", 40, 20, 20, 30), rect("c", 0, 60, 5, 5)] });
+    const original = e.document, revision = e.revision, ids = ["a", "b", "c"];
+    e.selected = ids;
+    e.activateAlign();
+    expect(e.alignActive).toBe(true);
+    e.toggleAlign({ kind: "align", edge: "left" });
+    e.toggleAlign({ kind: "align", edge: "top" });
+    expect(e.document).toBe(original);
+    expect(lefts(e.align!.draft!, ids)).toEqual([0, 0, 0]);
+    expect(tops(e.align!.draft!, ids)).toEqual([0, 0, 0]);
+    // Changing the reference recomputes from the original positions, not the preview.
+    e.setAlignReference("largest");
+    expect(lefts(e.align!.draft!, ids)).toEqual([40, 40, 40]);
+    expect(tops(e.align!.draft!, ids)).toEqual([20, 20, 20]);
+    // A second choice on the same axis replaces the first; choosing it again clears the axis.
+    e.toggleAlign({ kind: "align", edge: "right" });
+    expect(lefts(e.align!.draft!, ids)).toEqual([50, 40, 55]);
+    e.toggleAlign({ kind: "align", edge: "right" });
+    expect(e.align?.x).toBeNull();
+    expect(lefts(e.align!.draft!, ids)).toEqual([10, 40, 0]);
+    expect(e.revision).toBe(revision);
+    expect(await e.applyAlign()).toBe(true);
+    expect(e.alignActive).toBe(false);
+    expect(e.selected).toEqual(ids);
+    expect(tops(e.document, ids)).toEqual([20, 20, 20]);
+    expect(e.revision).toBe(revision + 1);
+    await e.transact("undo");
+    expect(tops(e.document, ids)).toEqual([0, 20, 60]);
+  });
+
+  test("Cancel discards the preview and canvas clicks keep the targets", async () => {
+    const e = editor();
+    await e.commit({ ...emptyDocument(), shapes: [rect("a", 10, 0, 10, 10), rect("b", 40, 20, 20, 10)] });
+    const original = e.document, revision = e.revision;
+    e.selected = ["b", "a"];
+    e.activateAlign();
+    e.pointerDown({ x: 1, y: 1 }, 0, false, false);
+    expect(e.selected).toEqual(["b", "a"]);
+    e.setAlignReference("first");
+    e.toggleAlign({ kind: "align", edge: "right" });
+    expect(lefts(e.align!.draft!, ["b", "a"])).toEqual([40, 50]);
+    expect(e.preview).toBe(e.align?.draft);
+    e.cancel();
+    expect(e.alignActive).toBe(false);
+    expect(e.preview).toBeNull();
+    expect(e.document).toBe(original);
+    expect(e.revision).toBe(revision);
+  });
+
+  test("already arranged choices cannot be applied and unusable choices are dropped", async () => {
+    const e = editor();
+    await e.commit({ ...emptyDocument(), shapes: [rect("a", 0, 0, 10, 10), rect("b", 0, 20, 20, 10)] });
+    e.selected = ["a", "b"];
+    e.activateAlign();
+    e.toggleAlign({ kind: "align", edge: "left" });
+    expect(e.align?.x).not.toBeNull();
+    expect(e.align?.draft).toBeNull();
+    expect(e.canApplyAlign).toBe(false);
+    expect(e.alignAvailable({ kind: "distribute", mode: "gaps-x" })).toBe(false);
+    e.toggleAlign({ kind: "distribute", mode: "gaps-y" });
+    expect(e.align?.y).toBeNull();
+  });
+
+  test("selected groups move as one object when distributing", async () => {
+    const e = editor();
+    await e.commit({ ...emptyDocument(), shapes: [
+      rect("g1", 0, 0, 10, 10), rect("g2", 20, 0, 10, 10), rect("m", 31, 0, 10, 10), rect("z", 100, 0, 10, 10),
+    ] });
+    e.selected = ["g1", "g2"];
+    const group = (await e.newGroup())!;
+    e.selectGroup(group);
+    e.selected = [...e.selected, "m"];
+    e.activateAlign();
+    expect(e.align!.units.map(u => [...u.ids].sort())).toEqual([["g1", "g2"], ["m"]]);
+    expect(e.alignAvailable({ kind: "distribute", mode: "gaps-x" })).toBe(false);
+    e.cancel();
+    e.selected = [...e.selected, "z"];
+    e.activateAlign();
+    e.toggleAlign({ kind: "distribute", mode: "gaps-x" });
+    await e.applyAlign();
+    // Group 0–30 and z 100–110 stay; m sits in the middle of the 70 mm free space.
+    expect(lefts(e.document, ["g1", "g2", "m", "z"])).toEqual([0, 20, 60, 100]);
+  });
+
+  test("undo and redo end the session so Apply cannot restore an outdated draft", async () => {
+    const e = editor();
+    await e.commit({ ...emptyDocument(), shapes: [rect("a", 10, 0, 10, 10), rect("b", 40, 20, 20, 10), rect("x", 0, 90, 5, 5)] });
+    await e.commit({ ...e.document, shapes: e.document.shapes.map(s => s.id === "x" ? { ...s, name: "Moved" } : s) });
+    e.selected = ["a", "b"];
+    e.activateAlign();
+    e.toggleAlign({ kind: "align", edge: "left" });
+    expect(e.canApplyAlign).toBe(true);
+    await e.transact("undo");
+    expect(e.alignActive).toBe(false);
+    expect(e.align).toBeNull();
+    expect(await e.applyAlign()).toBe(false);
+    expect(e.document.shapes.find(s => s.id === "x")!.name).toBe("x");
+    e.activateAlign();
+    await e.transact("redo");
+    expect(e.alignActive).toBe(false);
+  });
+
+  test("busy state disables controls without dropping chosen arrangements", async () => {
+    const e = editor();
+    await e.commit({ ...emptyDocument(), shapes: [rect("a", 10, 0, 10, 10), rect("b", 40, 20, 20, 10)] });
+    e.selected = ["a", "b"];
+    e.activateAlign();
+    e.toggleAlign({ kind: "align", edge: "left" });
+    e.toggleAlign({ kind: "align", edge: "top" });
+    e.busy = true;
+    expect(e.alignAvailable({ kind: "align", edge: "left" })).toBe(false);
+    expect(e.canApplyAlign).toBe(false);
+    e.setAlignReference("largest");
+    expect(e.align?.x).toEqual({ kind: "align", edge: "left" });
+    expect(e.align?.y).toEqual({ kind: "align", edge: "top" });
+    e.busy = false;
+    expect(e.canApplyAlign).toBe(true);
+  });
+
+  test("the preview moves unselected attached stitching exactly as Apply does", async () => {
+    const e = editor();
+    const piece = rect("piece", 40, 0, 80, 40);
+    const seam = { ...rect("seam", 45, 5, 70, 30), stitchOnly: true, stitchParentId: piece.id };
+    expect(await e.commit({ ...emptyDocument(), shapes: [piece, seam, rect("other", 0, 60, 10, 10)] })).toBe(true);
+    const seamLeft = (doc: typeof e.document) => edge(doc, "seam", "x");
+    e.selected = ["piece", "other"];
+    e.activateAlign();
+    e.toggleAlign({ kind: "align", edge: "left" });
+    // The piece moves 40 mm left; its unselected seam follows in the preview, not only after Apply.
+    expect(seamLeft(e.align!.draft!)).toBeCloseTo(5);
+    const previewed = e.align!.draft!.shapes.find(s => s.id === "seam");
+    await e.applyAlign();
+    expect(e.document.shapes.find(s => s.id === "seam")).toEqual(previewed);
+  });
+
+  test("locked targets cannot be aligned and a competing commit ends the session", async () => {
+    const e = editor();
+    await e.commit({ ...emptyDocument(), shapes: [rect("a", 0, 0, 10, 10), { ...rect("b", 20, 5, 10, 10), locked: true }] });
+    e.selected = ["a", "b"];
+    expect(e.canAlign).toBe(false);
+    e.activateAlign();
+    expect(e.alignActive).toBe(false);
+    e.selected = ["a"];
+    e.activateAlign();
+    e.setAlignReference("selection");
+    await e.commit({ ...e.document, shapes: e.document.shapes.map(s => s.id === "a" ? { ...s, name: "Renamed" } : s) });
+    expect(e.alignActive).toBe(false);
+  });
+});
+
+test('one tool session blocks variable and object-state edits for every tool', async () => {
+  const e = editor();
+  const shape = (id: string, x: number) => ({id, name:id, kind:'rectangle' as const, points:[{x,y:0},{x:x+10,y:10}], radius:0, rotation:0});
+  await e.commit({...e.document, shapes:[shape('a',0),shape('b',5)]});
+  const sessions = [
+    ['trim', () => e.activateTrim()],
+    ['boolean', () => e.activateMerge()],
+    ['offset', () => e.activateOffset()],
+    ['align', () => e.activateAlign()],
+    ['transform', () => e.activateTransform('move')],
+  ] as const;
+  for (const [session, activate] of sessions) {
+    e.selected = ['a','b'];
+    expect(e.toolSession).toBeNull();
+    expect(e.canEditVariables).toBe(true);
+    activate();
+    expect(e.toolSession).toBe(session);
+    expect(e.canEditVariables).toBe(false);
+    expect(e.canToggleObjectState).toBe(false);
+    e.cancel();
+  }
+  e.selected = ['a','b'];
+  e.activateOffset();
+  await e.applyToolSession();
+  expect(e.toolSession).toBeNull();
+  expect(e.document.shapes).toHaveLength(4);
+});
+
+describe("Calibrate image", () => {
+  const image = { id: "img", name: "Scan", kind: "image" as const, image: "data:image/png;base64,AAAA",
+    points: [{ x: 0, y: 0 }, { x: 100, y: 50 }], radius: 0, rotation: 0 };
+  async function calibrating() {
+    const e = editor();
+    e.pan = { x: 0, y: 0 };
+    e.zoom = 1;
+    await e.commit({ ...emptyDocument(), shapes: [image] });
+    e.selected = [image.id];
+    e.activateCalibration();
+    return e;
+  }
+  const corners = (shape: Parameters<typeof worldPoints>[0]) =>
+    worldPoints(shape).map(p => [+p.x.toFixed(9), +p.y.toFixed(9)]);
+  const click = (e: Controller, x: number, y: number, button = 0, shift = false) =>
+    e.pointerDown({ x, y }, button, shift, false);
+  test("is only offered for one visible, unlocked image without size links", async () => {
+    const e = editor();
+    const rect = { id: "r", name: "R", kind: "rectangle" as const, points: [{ x: 0, y: 0 }, { x: 5, y: 5 }], radius: 0, rotation: 0 };
+    await e.commit({ ...emptyDocument(), shapes: [image, rect] });
+    e.selected = ["r"];
+    expect(e.canCalibrateImage).toBe(false);
+    e.selected = ["img", "r"];
+    expect(e.canCalibrateImage).toBe(false);
+    e.selected = ["img"];
+    expect(e.canCalibrateImage).toBe(true);
+    e.document = { ...e.document, shapes: [{ ...image, bindings: [{ property: "width", expression: "w" } as never] }, rect] };
+    expect(e.calibrationUnavailable).toMatch(/Unlink/);
+    expect(e.canCalibrateImage).toBe(false);
+  });
+  test("picks two points, previews from the original and applies one undo step", async () => {
+    const e = await calibrating();
+    expect(e.toolSession).toBe("calibration");
+    click(e, 150, 20);
+    expect(e.calibration?.error).toBe("Pick a point on the image.");
+    expect(e.calibration?.stage).toBe("point1");
+    click(e, 10, 20);
+    expect(e.calibration?.stage).toBe("point2");
+    click(e, 10, 20);
+    expect(e.calibration?.stage).toBe("point2");
+    click(e, 60, 20);
+    expect(e.calibration?.stage).toBe("review");
+    expect(e.calibrationMeasured).toBeCloseTo(50);
+    expect(e.canApplyCalibration).toBe(false);
+    e.setCalibrationDistance(200);
+    expect(e.calibrationFactor).toBeCloseTo(4);
+    e.setCalibrationDistance(100);
+    expect(e.calibrationFactor).toBeCloseTo(2);
+    expect(e.document.shapes[0]).toEqual(image);
+    const scaled = e.preview!.shapes[0];
+    expect(corners(scaled)).toEqual([[-10, -20], [190, 80]]);
+    click(e, 0, 0, 2);
+    await vi.waitFor(() => expect(e.calibrationActive).toBe(false));
+    await vi.waitFor(() => expect(e.busy).toBe(false));
+    expect(corners(e.document.shapes[0])).toEqual([[-10, -20], [190, 80]]);
+    expect(e.selected).toEqual(["img"]);
+    await e.transact("undo");
+    expect(e.document.shapes[0]).toEqual(image);
+    // The only earlier step is the setup commit.
+    await e.transact("undo");
+    expect(e.document.shapes).toEqual([]);
+  });
+  test("Escape steps back through the picked points and Cancel keeps the document", async () => {
+    const e = await calibrating();
+    // With nothing to step back to, the caller cancels (and refocuses the canvas).
+    expect(e.backToolSession()).toBe(false);
+    expect(e.calibrationActive).toBe(true);
+    click(e, 10, 10);
+    expect(e.backToolSession()).toBe(true);
+    expect(e.calibration?.stage).toBe("point1");
+    click(e, 10, 10);
+    click(e, 30, 10);
+    // Re-picking point 1 measures from the pointer to point 2.
+    e.pickCalibrationPoint("point1");
+    e.pointerMove({ x: 20, y: 10 }, false);
+    expect(e.calibrationMeasured).toBeCloseTo(10);
+    expect(e.backToolSession()).toBe(true);
+    expect(e.calibrationMeasured).toBeCloseTo(20);
+    e.setCalibrationDistance(40);
+    e.pickCalibrationPoint("point2");
+    expect(e.preview).toBeNull();
+    e.pointerMove({ x: 50, y: 30 }, false, false, true);
+    // Shift keeps 45° steps from point 1: (40, 20) away rounds to the diagonal.
+    const c = e.calibration!.candidate!;
+    expect(c.x - 10).toBeCloseTo(c.y - 10, 9);
+    expect(e.backToolSession()).toBe(true);
+    expect(e.calibration?.stage).toBe("review");
+    expect(e.calibration?.p2).toEqual({ x: 30, y: 10 });
+    expect(e.calibrationFactor).toBeCloseTo(2);
+    e.cancel();
+    expect(e.calibrationActive).toBe(false);
+    expect(e.document.shapes[0]).toEqual(image);
+    expect(e.canUndo).toBe(true);
+    expect(e.revision).toBe(1);
+  });
+  test("an invalid distance blocks Apply and undo ends the session", async () => {
+    const e = await calibrating();
+    click(e, 10, 10);
+    click(e, 30, 10);
+    e.setCalibrationDistance(NaN);
+    expect(e.calibration?.error).toMatch(/greater than zero/);
+    expect(e.canApplyCalibration).toBe(false);
+    await e.applyToolSession();
+    expect(e.document.shapes[0]).toEqual(image);
+    await e.transact("undo");
+    expect(e.calibrationActive).toBe(false);
+  });
+});
+describe("desktop file conflicts", () => {
+  test("a save conflict keeps the edits unsaved and resolution choices continue the save", async () => {
+    const e = editor();
+    await e.commit({ version: 5, shapes: [shape] });
+    e.name = "wallet.leather";
+    const save = vi.fn(async (..._args: unknown[]) => ({ outcome: "conflict", reason: "changed", name: "wallet.leather" }));
+    const saveCopy = vi.fn(async () => ({ outcome: "saved", name: "copy of wallet.leather" }));
+    Object.assign(e.files, { save, saveCopy });
+    await e.save();
+    expect(e.saveConflict).toEqual({ reason: "changed", name: "wallet.leather" });
+    expect(e.dirty).toBe(true);
+    save.mockResolvedValueOnce({ outcome: "saved", name: "wallet.leather" } as never);
+    await e.resolveSaveConflict("overwrite");
+    expect(save).toHaveBeenLastCalledWith(e.document, "wallet.leather", [], { overwrite: true });
+    expect(e.saveConflict).toBeUndefined();
+    expect(e.dirty).toBe(false);
+
+    await e.edit("a", { name: "Changed" });
+    await e.save();
+    expect(e.saveConflict?.reason).toBe("changed");
+    await e.resolveSaveConflict("copy");
+    expect(saveCopy).toHaveBeenCalledWith(e.document, "copy of wallet.leather", []);
+    expect(e.name).toBe("copy of wallet.leather");
+    expect(e.saveConflict).toBeUndefined();
+
+    await e.edit("a", { name: "Again" });
+    await e.save();
+    save.mockResolvedValueOnce({ outcome: "cancelled", name: e.name } as never);
+    await e.resolveSaveConflict("elsewhere");
+    expect(save).toHaveBeenLastCalledWith(e.document, e.name, [], { choose: true });
+    expect(e.saveConflict?.reason).toBe("changed");
+    await e.resolveSaveConflict("cancel");
+    expect(e.saveConflict).toBeUndefined();
+    expect(e.dirty).toBe(true);
+  });
+  test("reloading from disk replaces the document and clears warnings", async () => {
+    const e = editor();
+    await e.commit({ version: 5, shapes: [shape] });
+    e.saveConflict = { reason: "changed", name: e.name };
+    e.diskChange = "changed";
+    e.savedBaseline = "";
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    Object.assign(e.files, { reload: vi.fn(async () => ({ document: emptyDocument(), name: "disk.leather" })) });
+    await e.resolveSaveConflict("reload");
+    vi.unstubAllGlobals();
+    expect(e.document.shapes).toHaveLength(0);
+    expect(e.name).toBe("disk.leather");
+    expect(e.dirty).toBe(false);
+    expect(e.saveConflict).toBeUndefined();
+    expect(e.diskChange).toBeUndefined();
+  });
+  test("disk checks report changes and drop results that arrive after another file operation", async () => {
+    const e = editor();
+    const diskState = vi.fn(async () => "changed");
+    Object.assign(e.files, { nativeFile: true, handle: 1, diskState });
+    await e.checkDisk();
+    expect(e.diskChange).toBe("changed");
+    diskState.mockResolvedValueOnce("unchanged");
+    await e.checkDisk();
+    expect(e.diskChange).toBeUndefined();
+    let finish!: (state: string) => void;
+    diskState.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const checking = e.checkDisk();
+    e.files.handle = 2;
+    finish("missing");
+    await checking;
+    expect(e.diskChange).toBeUndefined();
+    Object.assign(e.files, { nativeFile: false });
+    await e.checkDisk();
+    expect(diskState).toHaveBeenCalledTimes(3);
+  });
+  test("a slow disk check is not repeated while it runs", async () => {
+    const e = editor();
+    let finish!: (state: string) => void;
+    const diskState = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.assign(e.files, { nativeFile: true, handle: 1, diskState });
+    const first = e.checkDisk();
+    await e.checkDisk();
+    expect(diskState).toHaveBeenCalledTimes(1);
+    finish("changed");
+    await first;
+    expect(e.diskChange).toBe("changed");
+    diskState.mockRejectedValueOnce(Error("offline"));
+    await e.checkDisk();
+    diskState.mockResolvedValueOnce("unchanged");
+    await e.checkDisk();
+    expect(diskState).toHaveBeenCalledTimes(3);
+    expect(e.diskChange).toBeUndefined();
+  });
+  test("renaming, new projects and opening clear file warnings", async () => {
+    const e = editor();
+    e.diskChange = "missing";
+    e.rename("other");
+    expect(e.diskChange).toBeUndefined();
+    e.saveConflict = { reason: "missing", name: "other.leather" };
+    Object.assign(e.files, { openInFolder: vi.fn(async () => ({ document: emptyDocument(), name: "Card.leather" })) });
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    await e.openFromFolder("Wallets/Card.leather");
+    vi.unstubAllGlobals();
+    expect(e.files.openInFolder).toHaveBeenCalledWith("Wallets/Card.leather");
+    expect(e.name).toBe("Card.leather");
+    expect(e.saveConflict).toBeUndefined();
+  });
+  test("renaming keeps the last file's location for the save dialog; new projects and recoveries forget it", async () => {
+    const e = editor();
+    Object.assign(e.files, { handle: 3, location: 3 });
+    e.rename("Belt v2");
+    expect(e.files.handle).toBeNull();
+    expect(e.files.location).toBe(3);
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    await e.newProject();
+    vi.unstubAllGlobals();
+    expect(e.files.location).toBeNull();
+  });
+  test("a failed open restores the previous file binding and location", async () => {
+    const e = editor();
+    Object.assign(e.files, { handle: 3, location: 3 });
+    Object.assign(e.files, {
+      openInFolder: vi.fn(async function (this: { handle: number; location: number }) {
+        this.handle = 9; this.location = 9;
+        throw Error("broken");
+      }),
+    });
+    await e.openFromFolder("Broken.leather");
+    expect(e.files.handle).toBe(3);
+    expect(e.files.location).toBe(3);
+  });
+  test("the export folder belongs to the open project: reloads keep it, other projects start fresh", async () => {
+    const e = editor();
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    const file = async () => ({ document: emptyDocument(), name: "Belt.leather" });
+    Object.assign(e.files, { exportLocation: 2, reload: vi.fn(file), openInFolder: vi.fn(file) });
+    await e.reloadFromDisk();
+    expect(e.files.exportLocation).toBe(2);
+    await e.openFromFolder("Belt.leather");
+    expect(e.files.exportLocation).toBeNull();
+    e.files.exportLocation = 3;
+    await e.newProject();
+    vi.unstubAllGlobals();
+    expect(e.files.exportLocation).toBeNull();
+  });
+  test("cancelling a conflict while a file operation runs closes it, so the next conflicting save asks again", async () => {
+    const e = editor();
+    await e.commit({ version: 5, shapes: [shape] });
+    const save = vi.fn(async () => ({ outcome: "conflict", reason: "changed", name: "wallet.leather" }));
+    Object.assign(e.files, { save });
+    await e.save();
+    expect(e.saveConflict?.reason).toBe("changed");
+    e.fileBusy = true;
+    await e.resolveSaveConflict("overwrite");
+    expect(save).toHaveBeenCalledTimes(1);
+    await e.resolveSaveConflict("cancel");
+    expect(e.saveConflict).toBeUndefined();
+    e.fileBusy = false;
+    await e.save();
+    expect(e.saveConflict?.reason).toBe("changed");
+  });
 });

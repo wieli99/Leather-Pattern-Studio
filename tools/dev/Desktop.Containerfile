@@ -1,4 +1,4 @@
-FROM docker.io/library/rust:1.90-trixie AS rust
+FROM docker.io/library/rust:1.94-trixie AS rust
 FROM docker.io/library/node:22-trixie
 COPY --from=rust /usr/local/cargo /usr/local/cargo
 COPY --from=rust /usr/local/rustup /usr/local/rustup

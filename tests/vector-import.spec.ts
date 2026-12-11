@@ -2,6 +2,12 @@ import { test, expect } from "@playwright/test";
 import { manualScreenshot } from "./manual-capture";
 import { readFileSync } from "node:fs";
 
+/** Opens the editor and waits until it accepts imports, like a user who clicks the Import image button. */
+async function openEditor(page: import("@playwright/test").Page) {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Import image", exact: true })).toBeEnabled();
+}
+
 async function choose(
   page: import("@playwright/test").Page,
   file = "tests/fixtures/vector/inkscape-pattern.svg",
@@ -16,7 +22,7 @@ test(
   "review, cancel, import, edit and save editable SVG at physical size",
   { tag: "@manual" },
   async ({ page }, info) => {
-    await page.goto("/");
+    await openEditor(page);
     await expect(
       page.getByRole("button", { name: "Import image", exact: true }),
     ).toBeEnabled();
@@ -88,7 +94,7 @@ test(
 test("unsupported-only SVG review disables import and Escape cancels", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openEditor(page);
   const picker = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Import image", exact: true }).click();
   await (
@@ -115,7 +121,7 @@ test(
   { tag: "@manual" },
   async ({ page }, info) => {
     const fixture = "tests/fixtures/vector/stitch-marks.svg";
-    await page.goto("/");
+    await openEditor(page);
     const dialog = page.getByRole("dialog", { name: "Import SVG" });
     const detect = dialog.getByRole("checkbox", {
       name: "Detect stitching lines",
@@ -126,11 +132,11 @@ test(
     await expect(detect).toBeChecked();
     await expect(highlights).toHaveCount(5);
     await expect(dialog).toContainText("41 holes");
-    await expect(dialog.getByText("DXF export skips converted stitching", { exact: false })).toBeVisible();
+    await expect(dialog.getByText("DXF export puts converted stitching on the Stitch holes layer", { exact: false })).toBeVisible();
     await manualScreenshot(dialog, "editable-svg-import.png");
     await dialog.screenshot({ path: info.outputPath("detected-stitch-preview.png") });
     await detect.uncheck();
-    await expect(dialog.getByText("DXF export skips converted stitching", { exact: false })).toHaveCount(0);
+    await expect(dialog.getByText("DXF export puts converted stitching on the Stitch holes layer", { exact: false })).toHaveCount(0);
     await expect(highlights).toHaveCount(0);
     await insert.click();
     await expect(page.locator(".object-select")).toHaveCount(43);
@@ -174,7 +180,7 @@ test(
 test("SVG conversion errors leave the image choice available", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openEditor(page);
   await page.getByLabel("Image file", { exact: true }).setInputFiles({
     name: "percentage.svg",
     mimeType: "image/svg+xml",
@@ -198,7 +204,7 @@ test("SVG conversion errors leave the image choice available", async ({
 
 test("compound stitch import replaces just the highlighted contours", async ({ page }, info) => {
   const fixture = "tests/fixtures/vector/compound-stitch-marks.svg";
-  await page.goto("/");
+  await openEditor(page);
   await page.evaluate(() => {
     delete (window as any).showSaveFilePicker;
     delete (window as any).showOpenFilePicker;
@@ -266,7 +272,7 @@ test("compound stitch import replaces just the highlighted contours", async ({ p
 });
 
 test("large SVG within geometry limits reaches review and commits", async ({ page }) => {
-  await page.goto("/");
+  await openEditor(page);
   const segments = "h1".repeat(8500);
   const shapes = Array.from({ length: 8 }, (_, y) =>
     `<path d="M0 ${y}${segments}" fill="none" stroke="black"/>`).join("");
@@ -282,7 +288,7 @@ test("large SVG within geometry limits reaches review and commits", async ({ pag
 });
 
 test("editable SVG nesting limit includes the filename group and allows commit at the boundary", async ({ page }) => {
-  await page.goto("/");
+  await openEditor(page);
   await expect(page.getByRole("button", { name: "Import image", exact: true })).toBeEnabled();
   const dialog = page.getByRole("dialog", { name: "Import SVG" });
   const insert = dialog.getByRole("button", { name: "Import", exact: true });
@@ -314,7 +320,7 @@ test("editable SVG nesting limit includes the filename group and allows commit a
 });
 
 test("geometry CSS blocks editable confirmation and keeps SVG image import available", async ({ page }) => {
-  await page.goto("/");
+  await openEditor(page);
   await page.getByLabel("Image file", { exact: true }).setInputFiles({
     name: "css-size.svg", mimeType: "image/svg+xml",
     buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" style="width:200mm"><rect width="20" height="10"/></svg>'),
@@ -330,7 +336,7 @@ test("geometry CSS blocks editable confirmation and keeps SVG image import avail
 });
 
 test("UTF-16 SVG files with either byte order import as editable geometry", async ({ page }) => {
-  await page.goto("/");
+  await openEditor(page);
   const file = page.getByLabel("Image file", { exact: true });
   const dialog = page.getByRole("dialog", { name: "Import SVG" });
   const svg = '<?xml version="1.0" encoding="UTF-16"?><svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="10mm" viewBox="0 0 20 10"><rect id="Échantillon" width="20" height="10"/></svg>';
@@ -384,7 +390,7 @@ for (const { name, artwork, error } of [
   },
 ]) {
   test(`${name} blocks editable import and offers the original SVG as an image`, async ({ page }) => {
-    await page.goto("/");
+    await openEditor(page);
     await page.getByLabel("Image file", { exact: true }).setInputFiles({
       name: "artwork.svg", mimeType: "image/svg+xml",
       buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm">${artwork}</svg>`),
@@ -401,7 +407,7 @@ for (const { name, artwork, error } of [
 }
 
 test("long Unicode SVG labels commit without a split surrogate", async ({ page }) => {
-  await page.goto("/");
+  await openEditor(page);
   const label = "a".repeat(199) + "😀";
   await page.getByLabel("Image file", { exact: true }).setInputFiles({
     name: label + ".svg", mimeType: "image/svg+xml",
@@ -414,7 +420,7 @@ test("long Unicode SVG labels commit without a split surrogate", async ({ page }
 });
 
 test("declared SVG encoding preserves Latin-1 labels and rejects invalid byte sequences", async ({ page }) => {
-  await page.goto("/");
+  await openEditor(page);
   const file = page.getByLabel("Image file", { exact: true });
   const dialog = page.getByRole("dialog", { name: "Import SVG" });
   const insert = dialog.getByRole("button", { name: "Import", exact: true });
@@ -440,7 +446,7 @@ test("declared SVG encoding preserves Latin-1 labels and rejects invalid byte se
 });
 
 test("SVG import keeps source markup and external resources out of the editor", async ({ page }) => {
-  await page.goto("/");
+  await openEditor(page);
   const resource = "https://example.invalid/svg-import-isolation";
   const requests: string[] = [];
   await page.route(resource + "**", async route => {

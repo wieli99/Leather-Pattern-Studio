@@ -3,6 +3,8 @@ import { openHelp, openExternal } from "../platform";
 import { desktopOpenRequestPump } from "../desktopOpenRequests";
 import { desktopCloseHandler } from "../desktopClose";
 import { startDesktopUpdates, useDesktopUpdates } from "../desktopUpdates";
+import { useProjectsFolder } from "../projectsFolder";
+import SaveConflictDialog from "./SaveConflictDialog.vue";
 const desktopUpdates = useDesktopUpdates();
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -23,19 +25,23 @@ import { useEditor } from "./useEditor";
 import Viewport from "./Viewport.vue";
 import ModeIcon from "./ModeIcon.vue";
 import ToolButton from "./ToolButton.vue";
-import FitIcon from "./FitIcon.vue";
+import RailHistoryButtons from "./RailHistoryButtons.vue";
+import EdgeTabs from "./EdgeTabs.vue";
+import SnapToggles from "./SnapToggles.vue";
+import HeaderActions from "./HeaderActions.vue";
+import { closeSidebarForTools, usePanelVisibility } from "./useCompactLayout";
 import ObjectPanel from "./ObjectPanel.vue";
 import Inspector from "./Inspector.vue";
 import PanelSection from "./PanelSection.vue";
 import Settings from "./Settings.vue";
+import Variables from "./Variables.vue";
 import StatusBar from "./StatusBar.vue";
-import BugReport from "./BugReport.vue";
+import AppFooter from "./AppFooter.vue";
 import ImageImport from "./ImageImport.vue";
 
 import { tools } from "./tools";
 import { handleShortcut, handleClipboard } from "./shortcuts";
 const printActive = ref(false);
-const appVersion = __APP_VERSION__;
 const printWorkspace = ref<InstanceType<typeof PrintWorkspace>>();
 const importReviewOpen = ref(false);
 let allowDesktopClose = false;
@@ -105,7 +111,9 @@ watch(
     () => e.value.array?.kind,
     () => e.value.transformTool,
     () => e.value.offsetActive,
-    () => e.value.stitchTool,
+    () => e.value.alignActive,
+    () => e.value.calibrationActive,
+    () => e.value.stitch.tool,
     () => e.value.mode,
     () => e.value.revision,
     () => e.value.name,
@@ -121,14 +129,16 @@ watch(
   },
   { flush: "post" },
 );
-const panel = ref(localStorage.getItem("panel-right") !== "false"),
-  left = ref(localStorage.getItem("panel-left") !== "false"),
-  bottom = ref(localStorage.getItem("panel-bottom") !== "false"),
-  update = ref<ServiceWorker | null>(null);
-watch([panel, left, bottom], () => {
-  localStorage.setItem("panel-right", String(panel.value));
-  localStorage.setItem("panel-left", String(left.value));
-  localStorage.setItem("panel-bottom", String(bottom.value));
+const { panel, left, bottom } = usePanelVisibility();
+closeSidebarForTools(panel, () => !!e.value.toolSession);
+const update = ref<ServiceWorker | null>(null);
+const gridSnap = computed({
+  get: () => e.value.grid,
+  set: (value: boolean) => { editor.grid = value; editor.preferences(); },
+});
+const objectSnap = computed({
+  get: () => e.value.objects,
+  set: (value: boolean) => { editor.objects = value; editor.preferences(); },
 });
 watch(
   () => e.value.theme,
@@ -138,10 +148,6 @@ watch(
   },
   { immediate: true },
 );
-function toggleInspector() {
-  void editor.finishProperty();
-  panel.value = !panel.value;
-}
 function reload() {
   if (update.value && editor.confirmReplace()) {
     update.value.postMessage("activate");
@@ -155,6 +161,13 @@ function reload() {
 onMounted(async () => {
   if (!isTauri()) return;
   startDesktopUpdates();
+  const projectsFolder = useProjectsFolder();
+  void projectsFolder.refresh();
+  // Sync services can change the open file at any time; check when the window regains focus
+  // and periodically while it has focus.
+  const checkFiles = () => { void editor.checkDisk(); void projectsFolder.refresh(); };
+  const diskTimer = setInterval(() => { if (document.hasFocus()) void editor.checkDisk(); }, 5000);
+  window.addEventListener("focus", checkFiles);
   const openPending = desktopOpenRequestPump({
     available: () => desktopBridgeReady.value && editor.ready && !editor.fileBusy,
     pending: () => invoke<number | null>("pending_files"),
@@ -164,7 +177,7 @@ onMounted(async () => {
   });
   const timer = setInterval(() => void openPending(), 500);
   let cleanupDesktop = () => {};
-  onUnmounted(() => { clearInterval(timer); cleanupDesktop(); });
+  onUnmounted(() => { clearInterval(timer); clearInterval(diskTimer); window.removeEventListener("focus", checkFiles); cleanupDesktop(); });
   const unerror = await listen<string>("desktop-error", event => { editor.message = event.payload; editor.notify(); });
   const unlisten = await listen("project-open", () => void openPending());
   const desktopWindow = getCurrentWindow();
@@ -283,34 +296,11 @@ onMounted(() => {
         />
         <span v-if="e.dirty"> •</span>
       </span>
-      <div class="header-actions" :title="nativeSaving ? undefined : 'Save downloads a copy; click the filename to rename it. Open reopens saved JSON files.'">
-        <button :disabled="!e.ready" @click="editor.newProject()">New</button>
-        <button :disabled="!e.ready" @click="editor.open()">Open</button>
-        <button
-          :disabled="!e.ready"
-          title="Save (Ctrl/⌘+S)"
-          @click="editor.save()"
-        >
-          Save
-        </button>
-        <button v-if="printActive" :disabled="!e.ready" @click="printWorkspace?.openExport()">Export</button>
-        <BugReport :print-active="printActive" />
-        <a
-          class="feedback-link"
-          href="https://github.com/wieli99/Leather-Pattern-Studio/discussions"
-          target="_blank"
-          rel="noopener noreferrer"
-          title="Share feedback on GitHub (opens in a new tab)"
-        >Feedback</a>
-        <a
-          href="/manual/index.html"
-          target="_blank"
-          rel="noopener"
-          aria-label="Help"
-          title="User manual (? on canvas)"
-          >?</a
-        >
-      </div>
+      <HeaderActions
+        :print-active="printActive"
+        :native-saving="nativeSaving"
+        :export-print="() => printWorkspace?.openExport()"
+      />
     </header>
     <div v-if="isTauri() && desktopUpdates.url.value" class="notice" role="status">
       <span>{{ desktopUpdates.message.value }}</span>
@@ -340,65 +330,17 @@ onMounted(() => {
         </template>
         <ImageImport v-model:review-open="importReviewOpen" />
         <div class="rail-divider" />
-        <RailButton
-          title="Undo (Ctrl/⌘+Z)"
-          aria-label="Undo"
-          :disabled="!e.canUndo"
-          @click="editor.transact('undo')"
-        >
-          ↶
-        </RailButton>
-        <RailButton
-          title="Redo (Ctrl/⌘+Shift+Z)"
-          aria-label="Redo"
-          :disabled="!e.canRedo"
-          @click="editor.transact('redo')"
-        >
-          ↷
-        </RailButton>
-        <RailButton
-          title="Fit (Ctrl/⌘+Shift+F)"
-          aria-label="Fit"
-          :disabled="!e.ready"
-          @click="editor.fit()"
-        >
-          <span class="tool-icon"><FitIcon /></span>
-        </RailButton>
+        <RailHistoryButtons :fit="() => editor.fit()" :fit-disabled="!e.ready" />
       </ToolRail>
       <div :class="`viewport tool-${e.tool}`">
         <TransformToolbox />
         <ConstructionMeasurements />
-        <button
-          class="edge-tab edge-left"
-          :aria-label="left ? 'Hide tools' : 'Show tools'"
-          :aria-expanded="left"
-          @click="left = !left"
-        >
-          {{ left ? "‹" : "›" }}
-        </button>
-        <button
-          class="edge-tab edge-right"
-          :aria-label="panel ? 'Hide inspector' : 'Show inspector'"
-          :aria-expanded="panel"
-          @click="toggleInspector"
-        >
-          {{ panel ? "›" : "‹" }}
-        </button>
-        <button
-          class="edge-tab edge-bottom"
-          :aria-label="bottom ? 'Hide status bar' : 'Show status bar'"
-          :aria-expanded="bottom"
-          @click="bottom = !bottom"
-        >
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <path
-              :d="bottom ? 'M3 4L6 7L9 4' : 'M3 8L6 5L9 8'"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-            />
-          </svg>
-        </button>
+        <EdgeTabs
+          v-model:left="left"
+          v-model:panel="panel"
+          v-model:bottom="bottom"
+          :before-panel-toggle="() => editor.finishProperty()"
+        />
         <Viewport />
         <div v-if="!e.ready" class="loading">{{ e.message }}</div>
       </div>
@@ -421,6 +363,16 @@ onMounted(() => {
         </PanelSection>
       </aside>
     </section>
+    <div v-if="e.diskChange" class="notice disk-change" role="status">
+      <span v-if="e.diskChange === 'missing'">
+        {{ e.name }} is no longer on disk. It may have been moved or deleted, for example by a sync service. Saving asks
+        what to do.
+      </span>
+      <span v-else-if="e.dirty">{{ e.name }} changed on disk. Saving asks which version to keep.</span>
+      <span v-else>{{ e.name }} was updated on disk.</span>
+      <button v-if="e.diskChange === 'changed'" :disabled="e.fileBusy" @click="editor.reloadFromDisk()">Reload</button>
+    </div>
+    <SaveConflictDialog v-if="isTauri()" />
     <div v-if="e.restore" class="notice" role="status">
       <span>
         Recover a project from {{ new Date(e.restore.time).toLocaleString() }}?
@@ -439,36 +391,18 @@ onMounted(() => {
       <span>An update is ready. Save your project before reloading.</span>
       <button @click="reload">Reload</button>
     </div>
-    <footer v-if="bottom && !printActive">
+    <AppFooter v-if="bottom && !printActive" :print-active="false" canvas=".workspace > .viewport">
       <StatusBar />
+      <span v-if="e.measurementObjectsHidden" class="measurements-hidden-notice" role="status">
+        Measurements hidden
+        <button type="button" title="Show all measurements (Shift+M on the canvas toggles them)" aria-keyshortcuts="Shift+M" @click="editor.toggleMeasurementObjects()">Show (Shift+M)</button>
+      </span>
       <div class="center-settings">
-        <label>
-          <input
-            type="checkbox"
-            :checked="e.grid"
-            @change="
-              editor.grid = ($event.target as HTMLInputElement).checked;
-              editor.preferences();
-            "
-          />
-          Grid snap
-        </label>
-        <label title="Snap to object points and align with object edges and centers">
-          <input
-            type="checkbox"
-            :checked="e.objects"
-            @change="
-              editor.objects = ($event.target as HTMLInputElement).checked;
-              editor.preferences();
-            "
-          />
-          Object snap
-        </label>
+        <SnapToggles v-model:grid="gridSnap" v-model:objects="objectSnap" />
+        <Variables />
         <Settings />
       </div>
       <StatusBar coordinates />
-      <span class="app-version" title="Application version">v{{ appVersion }}</span>
-      <BugReport :print-active="printActive" icon-only />
-    </footer>
+    </AppFooter>
   </main>
 </template>

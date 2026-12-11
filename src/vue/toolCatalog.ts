@@ -11,6 +11,7 @@ export const toolCatalog: [
   ["corner", "Corners", "B", "round fillet chamfer bevel"],
   ["trim", "Trim", "K", "cut snip"],
   ["offset", "Offset", "O", "inset outset"],
+  ["align", "Align and distribute", "L", "arrange line up center distribute spacing equal gaps"],
   [
     "rectangular-array",
     "Rectangular Array",
@@ -23,6 +24,7 @@ export const toolCatalog: [
   ["subtract", "Subtract", "", "difference cut out"],
   ["intersect", "Intersect", "", "overlap"],
   ["exclude", "Exclude", "", "xor symmetric difference"],
+  ["calibrate-image", "Calibrate image", "", "reference picture scale known distance trace"],
 ];
 
 export const defaultFavorites = toolCatalog.slice(0, 6).map((tool) => tool[0]);

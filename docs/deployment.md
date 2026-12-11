@@ -47,7 +47,7 @@ Use [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`) as the appl
 - Minor: new functionality, for example `0.1.1` → `0.2.0`.
 - Major: breaking compatibility after the stable `1.0.0` release, for example `1.2.3` → `2.0.0`.
 
-During initial `0.x` development, minor releases may contain breaking changes; describe them in release notes. Preserve existing project migrations as required by the architecture. The application release version and saved-document format version are separate.
+During initial `0.x` development, minor releases may contain breaking changes; describe them in release notes. The `0.x` range itself marks the application as beta, so releases carry no `-beta.N` suffix (the 0.4.0 betas were the last); `1.0.0` ends the beta. A suffix-less tag creates a regular GitHub Release, which desktop installations on any version are offered. Preserve existing project migrations as required by the architecture. The application release version and saved-document format version are separate.
 
 Maintainers prepare one version bump per release; ordinary contribution PRs do not need a version bump:
 
@@ -70,12 +70,51 @@ Maintainers prepare one version bump per release; ordinary contribution PRs do n
 
    The first build supplies the current editor for captures; the second packages the refreshed images into the offline manual. Review every changed image alongside its article and commit the refreshed images in the preparation PR. The check command regenerates screenshots in memory and compares their pixels with the committed files (zero differing pixels after Playwright’s 0.1 perceptual threshold for rasterization noise); differences fail the required CI gate before deployment. Failure reports include actual, expected, and difference images under `test-results/manual/` and `playwright-report/manual/`. Do not update images merely to silence a failure: first check the UI and documentation agree.
 
-   Captures use Chromium at 1280×800 and scale 1 in the Debian reference environment. CI uses `tools/dev/Browser.Containerfile`, which installs the same browser dependencies as the development container without the Rust toolchain. Each test starts with clean browser storage; locale, timezone, color scheme and reduced motion are fixed. `tests/manual-capture.ts` captures stable frames with animations and carets hidden. Existing browser scenarios supply the illustrated interaction and assert its state. Every referenced illustration must be captured in each run. Ordinary browser tests never update source illustrations. Add a named capture call and the `@manual` test tag when adding a manual image; remove its asset and capture when retiring it. Keep Playwright and the container environment aligned when updating dependencies.
+   Captures use Chromium at 1280×800 (phone illustrations at 390×844) and scale 1 in the Debian reference environment. CI uses `tools/dev/Browser.Containerfile`, which installs the same browser dependencies as the development container without the Rust toolchain. Each test starts with clean browser storage; locale, timezone, color scheme and reduced motion are fixed. `tests/manual-capture.ts` captures stable frames with animations and carets hidden. Existing browser scenarios supply the illustrated interaction and assert its state. Every referenced illustration must be captured in each run. Ordinary browser tests never update source illustrations. Add a named capture call and the `@manual` test tag when adding a manual image; remove its asset and capture when retiring it. Keep Playwright and the container environment aligned when updating dependencies.
 
-4. Review and commit both files as a separate version-bump commit. Merge the preparation PR into `dev` after checks pass.
-5. Open a `dev` → `main` release PR with the target version, resulting behavior, breaking changes if any, and validation results.
-6. Merge after checks pass. Every push to `main` runs checks again, then deploys the tested `dist/` artifact to the production Worker. A failed check prevents deployment.
-7. Verify the production workflow and smoke-test the deployed app. Merge `main` back into `dev` through a PR to keep the branch histories synchronized; merge any emergency fixes back as well.
+4. Update the release documentation in the same preparation PR:
+   - Add a section for the new version at the top of `CHANGELOG.md`. This section is the release's **full changelog**: the editor's **What's new** dialog previews only its first five changes and links here for the rest, so it must be complete and detailed enough to stand on its own. Go through every PR merged since the previous version tag and include:
+     - every user-visible change: new features, changed behavior, and fixes, each as its own bullet that says what changed and how to use it (tool names, shortcuts, where to find it), not just the PR title;
+     - breaking changes and anything users must do, such as re-saving projects or reinstalling;
+     - whether the saved-project format changed, in the `### Saved-project format` subsection;
+     - security fixes, platform or packaging changes, and known limitations.
+
+     Order the change list by importance, because the first five items are the in-app preview. Internal-only changes (CI, tests, refactoring) are left out unless they affect users. A preview with more substance than the full changelog means the section is incomplete.
+
+     The editor shows the section for its own version when users click the version in the status bar: the release date, the saved-project format note and the first five changes, the first three with screenshots, then a link to the full changelog on GitHub. Keep the structure it reads:
+
+     ```markdown
+     ## 1.2.0 — 2026-12-08
+
+     One-paragraph summary (shown only when the release has no change list).
+
+     ### New since 1.1.0
+
+     - **Most important change:** listed first; the editor shows the first five items of the first list.
+       ![What the screenshot shows](public/manual/images/variables.png "focus 45% 95%")
+     - **Second change:** …
+       ![…](public/manual/images/align-distribute.png)
+     - **Third change:** …
+       ![…](public/manual/images/segment-selection.png "focus 45% 45% zoom 2.5")
+     - Further changes.
+
+     ### Saved-project format
+
+     Projects now use **format 26** to … (the editor shows this first sentence).
+     ```
+
+     **Screenshots are required:** for every release from 1.0.0 that is not a patch release (`x.y.0`, including its pre-releases), each of the first three changes needs an image on the line after its bullet. Use an existing manual illustration from `public/manual/images/`, so the image is captured by the manual screenshot tests, bundled for offline use and displayed on GitHub. If a feature has no fitting illustration, add it to the manual first (see step 3). Write alt text describing what the screenshot shows. Without a title, the editor shows the whole screenshot. The optional title `"focus X% Y%"` shows a 16:10 crop around that point instead, magnified to keep small panels readable; `zoom` sets the magnification from 1 (crop only) to 4, default 2. Check the result in the editor's **What's new** dialog. `src/releaseNotes.test.ts` fails the build when the version in `package.json` (from 1.0.0) has no section or no change list, a top change lacks an image, or an image is missing, outside the manual, untitled for screen readers or has a malformed focus. Patch releases may add images but need not.
+
+     The changelog on GitHub links to the current files, so screenshots in older sections show today's manual illustration, and break if that illustration is later renamed or retired. Only the version being built is checked.
+
+     Date the heading with the planned release day and correct it if the release moves. Without a section for its version, a build shows the newest section and says that its own changes are not listed yet. Returning users see the notes once, automatically, on the first start of a version that has its own section; a missing or misnumbered section silently skips that announcement.
+   - Add a dated section for the release candidate to [validation.md](validation.md). Name the version and the `dev` commit the checks ran on, and record `tools/dev/run.sh check` results per engine, the manual screenshot check, and CI on the preparation PR. Record physical operating-system, device, and printer checks separately from browser-engine results, and list unperformed manual checks and known limitations instead of omitting them.
+   - Reconcile the README and manual with the candidate's behavior.
+5. Review and commit `package.json` and `package-lock.json` as a separate version-bump commit; commit the documentation separately. Merge the preparation PR into `dev` after checks pass.
+6. Open a `dev` → `main` release PR with the target version, resulting behavior, breaking changes if any, and validation results.
+7. Merge after checks pass. Every push to `main` runs checks again, then deploys the tested `dist/` artifact to the production Worker. A failed check prevents deployment.
+8. Verify the production workflow and smoke-test the deployed app. Merge `main` back into `dev` through a PR to keep the branch histories synchronized; merge any emergency fixes back as well.
+9. Once the project website is live, update it for the release. It lives in the separate [Leather-Pattern-Studio-Website](https://github.com/wieli99/Leather-Pattern-Studio-Website) repository. Recapture its screenshots against the released editor with `tools/screenshots/capture.cjs` (see that repository's README), so the version shown in the status bar and the UI match the release. Review the page text against the release's behavior, then push the website's `main` branch to publish it. Download buttons follow the latest published GitHub Release automatically, so publish the desktop draft before checking them.
 
 The build reads `package.json` to display the application version. Version selection and bumping are manual: CI does not enforce a new version, create tags, or publish GitHub Release entries. Never reuse an already published version for changed application contents. Production deployments are serialized and stale main commits are skipped.
 
@@ -83,15 +122,15 @@ The build reads `package.json` to display the application version. Version selec
 
 Dependabot monitors dependencies and opens update PRs; review them before merging. In repository Settings → Advanced Security, enable Secret Protection and push protection, and configure CodeQL default setup for JavaScript/TypeScript and Rust. Review findings under Security → Code scanning. These are repository settings, separate from personal push protection, and are not enabled merely by adding the deployment workflow. Making CodeQL findings block merges requires separate merge-protection configuration.
 
-### Linux glib security backport
+### Linux glib security fix
 
-The GTK 0.18 dependency chain requires glib 0.18, while the upstream fix for RUSTSEC-2024-0429 first shipped in glib 0.20. The application patches all crates.io glib references to the compatible copy in `vendor/glib`. Its BACKPORT.md records the archive checksum, upstream fix, exact changes, and removal condition. Release-mode native tests exercise the affected iterator methods. Do not remove the patch merely by adding a second, newer glib dependency: GTK would still use the vulnerable version.
-
-Version-only scanners may still flag glib 0.18.5. Resolve that discrepancy with the checked-in patch and test evidence; do not suppress unrelated findings or claim that a version upgrade occurred. The backport must reach the released application before the release is described as fixed.
+The Linux desktop build uses Tauri's gtk-rs 0.19 stack with glib 0.22, which includes the upstream fix for RUSTSEC-2024-0429 (first released in glib 0.20). This replaced the former application-level backport of glib 0.18.5 in `vendor/glib`, retired with the Tauri 2.13 upgrade. Release-mode native tests in `src-tauri/tests/glib_variant_iter.rs` still exercise the affected iterator methods; keep them. Do not reintroduce a glib 0.18 dependency.
 
 ### Dependency compatibility
 
 Keep `@types/node` on Node 22 to match the build container and deployment tooling. TypeScript 7 is deferred because the current `vue-tsc` integration imports `typescript/lib/tsc`, which TypeScript 7 does not export. Dependabot ignores those upgrades until the toolchain is migrated; compatible updates remain enabled. Revisit these limits when updating the runtime or Vue type checker.
+
+The Tauri CLI refuses to build when the `@tauri-apps/api`/`@tauri-apps/cli` npm packages and the `tauri` crate in `src-tauri/Cargo.lock` differ in major or minor version, and Dependabot version updates do not cover `src-tauri`. A Dependabot PR that moves the Tauri npm packages to a new minor therefore fails desktop packaging. Upgrade Tauri minor versions together in one PR: npm packages, Rust crates (`cargo update -p tauri` plus its build and plugin crates), and the Rust toolchain in `tools/dev/Desktop.Containerfile` and `tools/dev/Containerfile` when the new crates require it. Tauri 2.13 requires Rust 1.92, and its dialog and fs plugins 1.94.
 
 Playwright is pinned to 1.64.1 while [the Firefox file chooser regression in 1.65.0](https://github.com/microsoft/playwright/issues/43994) remains unresolved. Dependabot skips 1.65.x; verify project Open and file import on Firefox before accepting a later version.
 
@@ -99,7 +138,9 @@ CI uploads and downloads the production artifact and compares its contents befor
 
 ## Domains and verification
 
-Use the Worker's workers.dev URL while DNS activation is pending. Once wieli.at is active in Cloudflare, attach leather.wieli.at under Worker Settings / Domains & Routes / Add / Custom Domain. This requires no workflow change. Do not add a routes list to Wrangler unless you intend to manage domain bindings in source control.
+The editor is served at `studio.leather-pattern.at`, attached to the leather-pattern-studio Worker under Worker Settings / Domains & Routes / Add / Custom Domain. This requires no workflow change. Do not add a routes list to Wrangler unless you intend to manage domain bindings in source control. The project website on the apex `leather-pattern.at` is a separate Worker deployed from the [Leather-Pattern-Studio-Website](https://github.com/wieli99/Leather-Pattern-Studio-Website) repository.
+
+The editor was previously served at `leather.wieli.at`. Retire that address with a permanent redirect: remove its custom domain from the Worker, add a proxied `AAAA leather 100::` placeholder record in the wieli.at zone, and add a Redirect Rule there: hostname equals `leather.wieli.at`, dynamic destination `concat("https://studio.leather-pattern.at", http.request.uri.path)`, status 301, query string preserved. Browser storage (recovery draft, interface settings and local editor data) does not move with the redirect, and returning visitors whose browser installed the offline service worker keep opening the cached old version until that worker is replaced: the browser treats the redirected worker script as a failed update.
 
 After deployment verify editor startup and Wasm loading, the bundled manual, project save/open, offline use after cache installation, and the update prompt across two releases. Save projects before accepting an update. Browser storage is hostname-specific: export projects on the temporary address and open them on the final address. Browser CI results do not establish physical device compatibility.
 
@@ -131,7 +172,7 @@ The Linux bundle disables WebKit DMA-BUF rendering because the native Wayland la
 
 Desktop CI builds optimized Wasm and the Vue frontend once in the Linux project container, then downloads the identical frontend and generated source into all six native build jobs. The CI-only Tauri configuration disables the redundant frontend hook; local desktop builds retain the normal hook. This avoids the unavailable wasm-opt binary on Windows ARM. Native Rust tests run against release builds on their explicit target architecture.
 
-Linux desktop jobs use `tools/dev/Desktop.Containerfile` (Node 22, Rust 1.90 and Debian Trixie desktop libraries); browser jobs use the existing Debian reference browser container. This keeps dependencies aligned with local validation and avoids failing Ubuntu runner package mirrors. Linux packaging uses a privileged disposable CI container solely to permit Flatpak’s nested mount/user namespaces; it receives no deployment credentials.
+Linux desktop jobs use `tools/dev/Desktop.Containerfile` (Node 22, Rust 1.94 and Debian Trixie desktop libraries); browser jobs use the existing Debian reference browser container. This keeps dependencies aligned with local validation and avoids failing Ubuntu runner package mirrors. Linux packaging uses a privileged disposable CI container solely to permit Flatpak’s nested mount/user namespaces; it receives no deployment credentials.
 
 The desktop container uses Flatpak Builder 1.4 or newer with host AppStream composition, matching the GNOME 50 SDK. macOS builds sign the `.app` ad hoc through Tauri, then create and verify a read-only DMG directly with `hdiutil`; the image contains the app and Applications shortcut without Finder layout automation or mounted-image eject races. Window creation uses async commands to avoid the documented WebView2 synchronous-command deadlock. Native Quit and window close share the unsaved-change decision; the editor is inert until that bridge is registered.
 
