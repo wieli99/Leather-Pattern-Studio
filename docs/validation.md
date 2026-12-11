@@ -4,7 +4,7 @@ Use focused tests or `tools/dev/run.sh fast` between commits; the fast command r
 
 ## Reference environment
 
-Bluefin Linux x86_64 host, AMD Ryzen 5 3600X (6 cores / 12 threads). Node 22 and Rust 1.90 run in Podman. Playwright engines are Chromium 156, Firefox 157, and WebKit 27.2. These are automated Linux engine tests; physical Windows/macOS browsers and real trackpad gestures have not been manually exercised.
+Bluefin Linux x86_64 host, AMD Ryzen 5 3600X (6 cores / 12 threads). Node 22 and Rust 1.94 run in Podman. Playwright engines are Chromium 156, Firefox 157, and WebKit 27.2. These are automated Linux engine tests; physical Windows/macOS browsers and real trackpad gestures have not been manually exercised.
 
 ## Coverage
 
@@ -86,3 +86,33 @@ After the final empty-placement guidance and shortcut-help refinements, all 395 
 The editable SVG checks exercise review and cancellation, physical dimensions, grouped insertion, project round trips, default stitch detection and its opt-out, and downstream Offset and DXF export. The print checks cover the document format 24 migration and prevent visual-only layers from producing duplicate cuts. The three real-world SVG samples also imported successfully with their expected detected hole counts.
 
 The bundled manual documents the supported SVG subset, the image fallback, and the choice between native stitching and preserving original marks for DXF. The refreshed import review illustration shows the DXF guidance. Validation uses Linux browser engines. Physical print scale and native OS dialog behavior were outside this pass.
+
+## Release 0.5.0 (2026-12-11)
+
+Candidate: version 0.5.0 on `release/0.5.0`, based on `dev` commit 91fa096. The candidate differs from that commit only in the version bump, refreshed manual screenshots and release documentation. Saved projects use document format 25.
+
+### Automated results
+
+`tools/dev/run.sh check` passed in the reference environment:
+
+- Rust: 58 document tests passed.
+- Unit: 851 tests in 72 files passed; TypeScript checking and the production build passed.
+- Browser, production build: 916 passed and 8 skipped. Chromium ran 308 tests; Firefox and WebKit each ran 308 with 4 skipped (native save stub and three performance benchmarks, which run on Chromium only). No test failed or was retried.
+- Browser, development server: 81 passed.
+
+The manual screenshots were refreshed and `manual:screenshots:check` passed all 75 scenarios. Every refreshed image changes only in the status bar version, which now reads v0.5.0, apart from sub-pixel rendering noise (at most 66 pixels per image). Unit tests cover desktop update ordering from 0.4.0 betas to later releases; 0.5.0 has no prerelease suffix, so desktop installations on every channel are offered it.
+
+CI on the preparation PR ([#142](https://github.com/wieli99/Leather-Pattern-Studio/pull/142)) passed: build and unit tests, browser tests on Chromium, Firefox and WebKit, manual illustrations, CodeQL, and desktop packages for Linux, Windows and macOS on x64 and ARM64.
+
+### Physical and production checks
+
+Not yet performed:
+
+- Physical print scale at 100% on a real printer, including DXF layers in cutting software.
+- Native file dialogs, `.leather` file association and the projects folder with a real sync service in the desktop packages on Linux, Windows and macOS.
+- Phone and tablet use on real devices, including touch stitching.
+- Real trackpad gestures.
+- Update from 0.4.0-beta.4 to 0.5.0 with unsaved work, on the website and in the desktop app, including the automatic What's new dialog.
+- Production smoke test after deployment: startup and Wasm loading, the bundled manual offline, project save and open.
+
+These are automated Linux browser-engine results; they do not establish physical operating-system, device or printer compatibility.
