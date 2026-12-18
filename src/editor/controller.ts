@@ -112,7 +112,7 @@ import {
 import { Core, type Snapshot } from "./core";
 import { calibrateImage, hasGeometryBinding, minCalibrationSpan, pointInImage } from "../model/imageCalibration";
 import { idleStitchOperation, idleStitchSession, type AlignSession, type ArraySession, type CalibrationSession, type OffsetSession, type StitchSession, type TransformSession, type TransformTool, type TrimSession } from "./toolSessions";
-import { conflictCopyName, ProjectFiles, recovery, type Recovery, type SaveConflict, type SaveOptions } from "./persistence";
+import { conflictCopyName, parseOpenedProject, ProjectFiles, recovery, type Recovery, type SaveConflict, type SaveOptions } from "./persistence";
 // Frozen: comparing documents must not migrate stitching, e.g. the flattened holes of print scenes.
 const fingerprint = (doc: Doc) => {
   const tree = reconcileObjectTree(doc.objectTree ?? objectTreeFromShapes(doc.shapes), doc.shapes);
@@ -1196,7 +1196,7 @@ export class Controller {
           const legacy = localStorage.getItem("leather-recovery");
           if (legacy)
             this.restore = {
-              document: parseProject(legacy),
+              document: parseOpenedProject(legacy),
               name: `${t("editor.recovered")}.leather.json`,
               time: Date.now(),
             };

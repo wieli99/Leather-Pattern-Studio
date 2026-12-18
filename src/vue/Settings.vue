@@ -10,7 +10,9 @@ import { computed } from "vue";
 import { editor } from "../editor/instance";
 import { useEditor } from "./useEditor";
 import { t } from "../i18n";
+import { languages, languagePreference, setLanguage, systemLanguage, type LanguagePreference } from "../i18n/language";
 const e = useEditor();
+const systemLanguageName = () => languages.find((language) => language.code === systemLanguage())!.name;
 const hasNumberVariables = computed(() => (e.value.variableDocument.variables ?? []).some((v) => v.kind === "number"));
 /** Number variables never convert, so a unit switch changes how new formulas read them. */
 function setUnits(units: UnitMode) {
@@ -80,6 +82,17 @@ function setUnits(units: UnitMode) {
         >
           {{ $t(`settings.themes.${theme}`) }}
         </option>
+      </select>
+    </label>
+    <label>
+      {{ $t("settings.language") }}
+      <select
+        :aria-label="$t('settings.language')"
+        :value="languagePreference"
+        @change="setLanguage(($event.target as HTMLSelectElement).value as LanguagePreference)"
+      >
+        <option value="auto">{{ $t("settings.languageAuto", { language: systemLanguageName() }) }}</option>
+        <option v-for="language in languages" :key="language.code" :value="language.code" :lang="language.code">{{ language.name }}</option>
       </select>
     </label>
     <ProjectsFolderSettings v-if="isTauri()" />

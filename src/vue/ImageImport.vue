@@ -44,7 +44,7 @@ const snapshot = () => ({
   epoch: editor.projectEpoch,
 });
 let source = snapshot();
-const detectedRuns = computed(() => result.value && detectSvgStitches(result.value.shapes, result.value.tree, result.value.stitchExcludedIds));
+const detectedRuns = computed(() => result.value && detectSvgStitches(result.value.shapes, result.value.tree, result.value.stitchExcludedIds, t("objectNames.detectedStitching")));
 const detection = computed(() => detect.value && mode.value === "editable" ? detectedRuns.value : undefined);
 const highlighted = computed(
   () => new Set(detection.value?.runs.flatMap((run) => run.sourceIds) ?? []),

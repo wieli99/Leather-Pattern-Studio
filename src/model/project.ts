@@ -27,7 +27,11 @@ export type Doc = {
 };
 export const DOCUMENT_VERSION = 25;
 export const emptyDocument = (): Doc => ({ version: DOCUMENT_VERSION, shapes: [] });
-export function parseProject(text: string, options: {frozen?:boolean} = {}): Doc {
+/**
+ * `legacyPieceName` names the rectangles migrated from version 1 projects; the interface passes
+ * it translated, because the model layer holds no interface text.
+ */
+export function parseProject(text: string, options: {frozen?:boolean; legacyPieceName?: string} = {}): Doc {
   if (new TextEncoder().encode(text).length > 10_000_000)
     throw new ModelError("errors.project.tooLarge");
   const input = JSON.parse(text);
@@ -51,7 +55,7 @@ export function parseProject(text: string, options: {frozen?:boolean} = {}): Doc
         throw Error("Invalid legacy piece");
       return {
         id: p.id,
-        name: "Rounded piece",
+        name: options.legacyPieceName ?? "Rounded piece",
         kind: "rectangle",
         points: [
           { x: p.x, y: p.y },

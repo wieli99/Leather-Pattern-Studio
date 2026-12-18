@@ -184,7 +184,7 @@ function fitRun(marks: Mark[], closed: boolean, angular = false): DetectedStitch
   if (marks.length === 3 && !straight) return;
   const shape: Shape = {
     id: createId(),
-    name: "Detected stitching",
+    name: "", // set by detectSvgStitches
     stitchOnly: true,
     radius: 0,
     rotation: 0,
@@ -283,8 +283,9 @@ function fitRun(marks: Mark[], closed: boolean, angular = false): DetectedStitch
 
 type Detection = { runs: DetectedStitchRun[]; warning?: ModelMessage };
 
+/** `name` names the detected stitch-only shapes; the interface passes it translated. */
 export function detectSvgStitches(shapes: Shape[], tree: readonly ObjectNode[] = [],
-  excludedIds: ReadonlySet<string> = new Set()): Detection {
+  excludedIds: ReadonlySet<string> = new Set(), name = "Detected stitching"): Detection {
   const parents = new Map<string, string | undefined>();
   const index = (nodes: readonly ObjectNode[], parent?: string) => {
     for (const node of nodes) {
@@ -362,6 +363,7 @@ export function detectSvgStitches(shapes: Shape[], tree: readonly ObjectNode[] =
       });
     }
   }
+  for (const run of detected.runs) run.shape.name = name;
   return detected;
 }
 

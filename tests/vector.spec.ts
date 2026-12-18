@@ -393,6 +393,7 @@ test("detects native stitch styles and curved runs while rejecting ambiguous mar
     return {
       detection,
       ring,
+      runNames: [...new Set(detectSvgStitches(source.shapes, [], new Set(), "Naht").runs.map((run) => run.shape.name))],
       names: converted.shapes.filter((s) => !s.stitchOnly).map((s) => s.name),
       ambiguous,
       irregular,
@@ -402,6 +403,8 @@ test("detects native stitch styles and curved runs while rejecting ambiguous mar
   expect(result.detection.warning).toBeUndefined();
   expect(result.ring).toEqual([{ closed: true, holes: 12 }]);
   expect(result.detection.runs).toHaveLength(5);
+  expect(new Set(result.detection.runs.map((run) => run.shape.name))).toEqual(new Set(["Detected stitching"]));
+  expect(result.runNames).toEqual(["Naht"]);
   const runs = result.detection.runs;
   expect(runs.map((run) => run.group.settings.style).sort()).toEqual([
     "flat",

@@ -13,7 +13,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import ToolRail from "./ToolRail.vue";
 import RailButton from "./RailButton.vue";
 import { computed } from "vue";
-import { t } from "../i18n";
+import { i18n, t } from "../i18n";
 import PrintWorkspace from "./PrintWorkspace.vue";
 import brandIcon from "../assets/leather-studio-icon.svg?no-inline";
 import { editorHint } from "../editor/hint";
@@ -42,6 +42,8 @@ import ImageImport from "./ImageImport.vue";
 
 import { tools } from "./tools";
 import { handleShortcut, handleClipboard } from "./shortcuts";
+// Canvas labels are drawn, not rendered by Vue, so redraw them in the new language.
+watch(i18n.global.locale, () => editor.notify());
 const printActive = ref(false);
 const printWorkspace = ref<InstanceType<typeof PrintWorkspace>>();
 const importReviewOpen = ref(false);

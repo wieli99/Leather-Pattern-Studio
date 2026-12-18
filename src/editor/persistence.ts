@@ -2,6 +2,10 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { parseProject, type Doc } from "../model/project";
 import { saveArtifact } from "../platform";
 import { t } from "../i18n";
+
+/** Parses a project the user opens, naming shapes migrated from version 1 in the interface language. */
+export const parseOpenedProject = (text: string) =>
+  parseProject(text, { legacyPieceName: t("objectNames.legacyPiece") });
 export type Recovery = { document: Doc; name: string; time: number; collapsedGroupIds?: string[] };
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -64,7 +68,7 @@ export class ProjectFiles {
     this.location = token;
   }
   private opened([text, name, token]: [string, string, number]): OpenedFile {
-    const document = parseProject(text);
+    const document = parseOpenedProject(text);
     this.bind(token);
     return { document, name, collapsedGroupIds: projectCollapsedGroups(text) };
   }
@@ -125,7 +129,7 @@ export class ProjectFiles {
         const f = await h.getFile();
         if (f.size > 1e7) throw Error(t("model.errors.project.tooLarge"));
         const text = await f.text();
-        const document = parseProject(text);
+        const document = parseOpenedProject(text);
         const collapsedGroupIds = projectCollapsedGroups(text);
         this.handle = h;
         return { document, name: f.name, collapsedGroupIds };
@@ -148,7 +152,7 @@ export class ProjectFiles {
           }
           if (f.size > 1e7) throw Error(t("model.errors.project.tooLarge"));
           const text = await f.text();
-          const document = parseProject(text);
+          const document = parseOpenedProject(text);
           const collapsedGroupIds = projectCollapsedGroups(text);
           this.handle = null;
           resolve({ document, name: f.name, collapsedGroupIds });
