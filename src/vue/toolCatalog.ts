@@ -1,31 +1,36 @@
-export const toolCatalog: [
-  id: string,
-  name: string,
-  shortcut: string,
-  aliases: string,
-][] = [
-  ["move", "Move", "G", "translate position"],
-  ["rotate", "Rotate", "E", "turn spin"],
-  ["scale", "Resize", "S", "scale size"],
-  ["mirror", "Mirror", "M", "flip reflect"],
-  ["corner", "Corners", "B", "round fillet chamfer bevel"],
-  ["trim", "Trim", "K", "cut snip"],
-  ["offset", "Offset", "O", "inset outset"],
-  ["align", "Align and distribute", "L", "arrange line up center distribute spacing equal gaps"],
-  [
-    "rectangular-array",
-    "Rectangular Array",
-    "",
-    "repeat grid rectangular rows columns",
-  ],
-  ["radial-array", "Radial Array", "", "repeat circular radial polar"],
-  ["path-copy", "Copy along path", "", "repeat array"],
-  ["join", "Join", "J", "merge union combine"],
-  ["subtract", "Subtract", "", "difference cut out"],
-  ["intersect", "Intersect", "", "overlap"],
-  ["exclude", "Exclude", "", "xor symmetric difference"],
-  ["calibrate-image", "Calibrate image", "", "reference picture scale known distance trace"],
+import { t } from "../i18n";
+/** Catalog tools and their shortcut keys; names and search aliases are in `catalog` of `src/i18n/en.ts`. */
+export const toolCatalog: [id: string, shortcut: string][] = [
+  ["move", "G"],
+  ["rotate", "E"],
+  ["scale", "S"],
+  ["mirror", "M"],
+  ["corner", "B"],
+  ["trim", "K"],
+  ["offset", "O"],
+  ["align", "L"],
+  ["rectangular-array", ""],
+  ["radial-array", ""],
+  ["path-copy", ""],
+  ["join", "J"],
+  ["subtract", ""],
+  ["intersect", ""],
+  ["exclude", ""],
+  ["calibrate-image", ""],
 ];
+
+/** The tool's name in the interface language. */
+export function toolName(id: string) {
+  return t(`catalog.${id}.name`);
+}
+/**
+ * Whether every search word appears in the tool's name or aliases, in the interface language or
+ * in English, so that names from the English manual or videos still find the tool.
+ */
+export function matchesTool(id: string, query: string) {
+  const text = [t(`catalog.${id}.name`), t(`catalog.${id}.aliases`), t(`catalog.${id}.name`, {}, { locale: "en" }), t(`catalog.${id}.aliases`, {}, { locale: "en" })].join(" ").toLowerCase();
+  return query.toLowerCase().trim().split(/\s+/).every((word) => text.includes(word));
+}
 
 export const defaultFavorites = toolCatalog.slice(0, 6).map((tool) => tool[0]);
 export const favoritesStorageKey = "tool-favorites-v1";

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { messageText } from "../i18n";
 import {
   detectKind, evaluateFormula, interpolate, nextVariableName, parseFieldValue, renameInFormula, renameInTemplate,
   resolveVariables, templateReferences, variableNameError, type Variable,
@@ -60,7 +61,7 @@ describe("project variables", () => {
     const list = [v("var1", "number", "1")];
     expect(nextVariableName(list)).toBe("var2");
     expect(variableNameError("1x", list)).not.toBeNull();
-    expect(variableNameError("var1", list)).toMatch("exists");
+    expect(variableNameError("var1", list)?.code).toBe("variable.nameExists");
     expect(variableNameError("var1", list, "var1")).toBeNull();
     expect(variableNameError("card_w", list)).toBeNull();
   });
@@ -96,7 +97,7 @@ describe("composed text and one-time values", () => {
     expect(bakeFormula("{w} + {=w}", values)).toBe("{w} + (20)");
     expect(bakeText("{=brand} {brand} {=nope}", values)).toBe("A{{c}} {brand} {=nope}");
     expect(unlinkableError("{=w}*2")).toBeNull();
-    expect(unlinkableError("{w}*2")).toBe("Use {=w} here: this field does not stay linked");
+    expect(messageText(unlinkableError("{w}*2")!)).toBe("Use {=w} here: this field does not stay linked");
     expect(renameInTemplate("{w} {=w}", "w", "x")).toBe("{x} {=x}");
   });
 });

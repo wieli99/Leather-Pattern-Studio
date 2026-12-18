@@ -4296,7 +4296,7 @@ describe("Calibrate image", () => {
     e.selected = ["img"];
     expect(e.canCalibrateImage).toBe(true);
     e.document = { ...e.document, shapes: [{ ...image, bindings: [{ property: "width", expression: "w" } as never] }, rect] };
-    expect(e.calibrationUnavailable).toMatch(/Unlink/);
+    expect(e.calibrationUnavailable).toBe("unlinkVariables");
     expect(e.canCalibrateImage).toBe(false);
   });
   test("picks two points, previews from the original and applies one undo step", async () => {

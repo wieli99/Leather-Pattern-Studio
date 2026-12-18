@@ -684,7 +684,7 @@ test("dense ambiguous stitch marks stay as editable geometry within the candidat
     return { ...detection, retained: applyDetectedStitches(svg, detection.runs).shapes.length };
   });
   expect(result.runs).toHaveLength(0);
-  expect(result.warning).toContain("too many marks are close together");
+  expect(result.warning).toEqual({ code: "stitchDetection.tooDense" });
   expect(result.retained).toBe(2000);
 });
 

@@ -41,9 +41,9 @@ describe("calibrateImage", () => {
   }
   test("rejects coincident points and invalid distances", () => {
     const p = { x: 5, y: 5 };
-    expect(calibrateImage(image(), p, p, 10)).toBe("Pick two different points.");
+    expect(calibrateImage(image(), p, p, 10)).toBe("samePoints");
     for (const known of [0, -1, Number.NaN, Infinity])
-      expect(typeof calibrateImage(image(), p, { x: 6, y: 5 }, known)).toBe("string");
+      expect(calibrateImage(image(), p, { x: 6, y: 5 }, known)).toBe("invalidDistance");
   });
 });
 

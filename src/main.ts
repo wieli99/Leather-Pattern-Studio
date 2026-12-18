@@ -5,12 +5,15 @@ import { prepareDevelopmentStartup } from "./developmentStartup";
 async function start() {
   if (import.meta.env.DEV && !(await prepareDevelopmentStartup())) return;
   // Load the editor singleton only after removing production worker control.
-  const [{ createApp }, { default: App }] = await Promise.all([
+  const [{ createApp }, { default: App }, { i18n, t }] = await Promise.all([
     import("vue"),
     import("./vue/App.vue"),
+    import("./i18n"),
   ]);
+  document.title = t("app.documentTitle");
   await Promise.all(["PatternSans", "PatternSerif", "PatternMono"].flatMap(f => ["", "bold ", "italic ", "bold italic "].map(style => document.fonts.load(`${style}16px ${f}`))));
   const app = createApp(App);
+  app.use(i18n);
   const { numericWheel } = await import("./vue/numericWheel");
   app.directive("numeric-wheel", numericWheel);
   const { variableHints } = await import("./vue/variableHints");

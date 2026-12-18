@@ -6,6 +6,7 @@ import { useEditor } from "./useEditor";
 import { editableLength, formatLength } from "../model/units";
 import { parseFieldValue, unlinkableError } from "../model/variables";
 import { numericReaders } from "./numericWheel";
+import { messageText } from "../i18n";
 defineOptions({ inheritAttrs: false });
 const props = withDefaults(defineProps<{
   scalar?: boolean;
@@ -77,7 +78,7 @@ function commit() {
   // These fields keep only the number: linked `{name}` is refused, `{=name}` is used once.
   const linkError = unlinkableError(draft.value);
   if (linkError) {
-    editor.message = linkError;
+    editor.message = messageText(linkError);
     editor.notify();
   }
   invalid.value =

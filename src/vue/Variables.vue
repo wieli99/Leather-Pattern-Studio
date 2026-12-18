@@ -8,6 +8,8 @@ import { numericReaders } from "./numericWheel";
 import { editableNumber, formulaReferences, onceReferences, parseExpression } from "../model/expression";
 import { bakeFormula, bakeText, detectKind, nextVariableName, variableNameError, type Variable } from "../model/variables";
 import { deleteVariable, renameVariable, variableUses } from "../model/bindings";
+import { t, messageText } from "../i18n";
+import type { ModelMessage } from "../model/message";
 const e = useEditor();
 const open = ref(false);
 const list = computed(() => e.value.variableDocument.variables ?? []);
@@ -22,7 +24,8 @@ function resolvedText(v: Variable) {
   const value = values().get(v.name);
   return value ? (value.kind === "text" ? value.value : editableNumber(value.value)) : "";
 }
-function setError(id: string, message: string | null) {
+function setError(id: string, error: string | ModelMessage | null) {
+  const message = error && typeof error === "object" ? messageText(error) : error;
   const { [id]: _, ...rest } = errors.value;
   errors.value = message ? { ...rest, [id]: message } : rest;
 }
@@ -39,15 +42,15 @@ function evaluate(v: Pick<Variable, "name">, text: string): number | null {
 }
 function formulaError(v: Pick<Variable, "name">, text: string) {
   for (const name of [...formulaReferences(text), ...onceReferences(text)]) {
-    if (name === v.name) return `${v.name} cannot refer to itself`;
+    if (name === v.name) return t("variables.selfReference", { name: v.name });
     const other = list.value.find((item) => item.name === name);
-    if (!other) return `Unknown variable ${name}`;
-    if (other.kind === "text") return `${name} is text`;
+    if (!other) return t("model.variable.unknown", { name });
+    if (other.kind === "text") return t("model.variable.isText", { name });
     // It exists but cannot be resolved: report its own problem.
     const problem = e.value.variableScope.errors.get(other.id);
-    if (problem) return `${name} is invalid: ${problem}`;
+    if (problem) return t("variables.invalidBecause", { name, problem: messageText(problem) });
   }
-  return evaluate(v, text) === null ? "Enter a valid formula" : null;
+  return evaluate(v, text) === null ? t("model.variable.invalidFormula") : null;
 }
 async function apply(id: string, change: Parameters<typeof editor.updateVariables>[0]) {
   const message = await editor.updateVariables(change);
@@ -154,7 +157,7 @@ async function applyValue(v: Variable, text: string) {
   const kind = detectKind(text, list.value);
   // Turning a number that links or formulas use into text would break them.
   if (v.kind === "number" && kind === "text" && text.trim() && numberUses(v.name))
-    return setError(v.id, `${v.name} is used as a number; enter a number or formula`);
+    return setError(v.id, t("variables.usedAsNumber", { name: v.name }));
   const error = kind === "number" ? formulaError(v, text) : null;
   if (error) return setError(v.id, error);
   await apply(v.id, replace(v.id, { kind, value: stored(kind, text) }));
@@ -244,16 +247,18 @@ async function remove(v: Variable) {
 }
 </script>
 <template>
-  <PinnablePopover v-model:open="open" label="Variables" storage-key="variables" content-class="variables-content" align="center">
-    <template #trigger>Variables<span v-if="list.length" class="variable-count" aria-hidden="true" :title="`${list.length} variables`">{{ list.length }}</span></template>
-    <p class="variables-help">
-      Values are plain numbers or text. Type <code>{</code> to use a variable: <code>{card_w}</code> stays linked, <code>{=card_w}</code> copies the current value once.
-    </p>
-    <p v-if="e.ready && !e.canEditVariables" class="variables-paused" role="status">Apply or cancel the active tool to edit variables.</p>
+  <PinnablePopover v-model:open="open" :label="$t('variables.label')" storage-key="variables" content-class="variables-content" align="center">
+    <template #trigger>{{ $t("variables.label") }}<span v-if="list.length" class="variable-count" aria-hidden="true" :title="$t('variables.count', { n: list.length }, list.length)">{{ list.length }}</span></template>
+    <i18n-t tag="p" class="variables-help" keypath="variables.help" scope="global">
+      <template #brace><code>{</code></template>
+      <template #linked><code>{card_w}</code></template>
+      <template #once><code>{=card_w}</code></template>
+    </i18n-t>
+    <p v-if="e.ready && !e.canEditVariables" class="variables-paused" role="status">{{ $t("variables.paused") }}</p>
     <table class="variables-table">
       <colgroup><col class="col-name" /><col /><col class="col-action" /></colgroup>
       <thead>
-        <tr><th scope="col">Name</th><th scope="col">Value</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
+        <tr><th scope="col">{{ $t("variables.name") }}</th><th scope="col">{{ $t("variables.value") }}</th><th scope="col"><span class="visually-hidden">{{ $t("variables.actions") }}</span></th></tr>
       </thead>
       <tbody>
         <template v-for="row in rows" :key="row.v.id">
@@ -265,8 +270,8 @@ async function remove(v: Variable) {
                 type="text"
                 maxlength="64"
                 spellcheck="false"
-                :placeholder="row.draft ? 'New name' : undefined"
-                :aria-label="row.draft ? 'New variable name' : `Name of ${row.v.name}`"
+                :placeholder="row.draft ? $t('variables.newName') : undefined"
+                :aria-label="row.draft ? $t('variables.newNameLabel') : $t('variables.nameOf', { name: row.v.name })"
                 :aria-invalid="row.v.id in nameDrafts && row.v.id in errors && !!variableNameError((nameDrafts[row.v.id] ?? '').trim(), list, row.draft ? undefined : row.v.id)"
                 :disabled="!e.canEditVariables || (row.draft && list.length >= 500)"
                 :value="nameDrafts[row.v.id] ?? row.v.name"
@@ -284,8 +289,8 @@ async function remove(v: Variable) {
                   step="0.1"
                   :maxlength="2000"
                   spellcheck="false"
-                  :placeholder="row.draft ? 'Value' : undefined"
-                  :aria-label="row.draft ? 'New variable value' : `Value of ${row.v.name}`"
+                  :placeholder="row.draft ? $t('variables.value') : undefined"
+                  :aria-label="row.draft ? $t('variables.newValueLabel') : $t('variables.valueOf', { name: row.v.name })"
                   :aria-invalid="row.v.id in valueDrafts && row.v.id in errors"
                   v-variable-hints="{ kinds: !row.draft && row.v.kind === 'number' ? 'number' : 'all', exclude: row.v.name }"
                   :disabled="!e.canEditVariables || (row.draft && list.length >= 500)"
@@ -294,20 +299,20 @@ async function remove(v: Variable) {
                   @input="valueInput(row, $event)"
                   @keydown="valueKey(row, $event)"
                 />
-                <small v-if="!row.draft && row.v.kind === 'text' && row.v.value" class="value-kind" title="Detected as text: fills {name} placeholders">text</small>
+                <small v-if="!row.draft && row.v.kind === 'text' && row.v.value" class="value-kind" :title="$t('variables.textKindTitle')">{{ $t("variables.textKind") }}</small>
               </span>
               <small v-if="hasFormula(row.v)" class="variable-resolved">= {{ resolvedText(row.v) }}</small>
             </td>
             <td>
-              <button v-if="!row.draft" type="button" class="variable-delete" :disabled="!e.canEditVariables" :aria-label="`Delete ${row.v.name}`" title="Delete variable" @click="remove(row.v)">×</button>
+              <button v-if="!row.draft" type="button" class="variable-delete" :disabled="!e.canEditVariables" :aria-label="$t('variables.deleteNamed', { name: row.v.name })" :title="$t('variables.delete')" @click="remove(row.v)">×</button>
             </td>
           </tr>
           <tr v-if="confirmDelete === row.v.id" class="variable-message">
             <td colspan="3">
-              <span role="alert">{{ row.v.name }} is used {{ variableUses(e.variableDocument, row.v.name) }}×. Delete it and keep the current values?</span>
+              <span role="alert">{{ $t("variables.confirmDelete", { name: row.v.name, n: variableUses(e.variableDocument, row.v.name) }) }}</span>
               <span class="variable-confirm">
-                <button type="button" @click="remove(row.v)">Delete and keep values</button>
-                <button type="button" @click="confirmDelete = null">Cancel</button>
+                <button type="button" @click="remove(row.v)">{{ $t("variables.deleteKeep") }}</button>
+                <button type="button" @click="confirmDelete = null">{{ $t("common.cancel") }}</button>
               </span>
             </td>
           </tr>

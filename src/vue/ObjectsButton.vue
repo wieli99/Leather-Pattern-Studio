@@ -7,10 +7,10 @@ defineEmits<{ toggle: [] }>();
 <template>
   <div @keydown.enter.stop @keydown.space.stop>
     <ObjectPickButton class="objects-confirm" :pressed="choosing" :disabled="choosing && !!error"
-      :title="choosing ? 'Confirm selection' : 'Change selection'"
-      :label="choosing ? 'Confirm Selection' : 'Select Objects'" :value="count ? `(${count})` : 'Choose object'" @toggle="$emit('toggle')" />
+      :title="choosing ? $t('objectPicker.confirmTitle') : $t('objectPicker.changeTitle')"
+      :label="choosing ? $t('objectPicker.confirm') : $t('objectPicker.select')" :value="count ? `(${count})` : $t('common.chooseObject')" @toggle="$emit('toggle')" />
     <SelectionHint :active="choosing" :multiple="multiple" />
-    <small v-if="choosing && multiple">Right-click canvas to confirm.</small>
+    <small v-if="choosing && multiple">{{ $t("objectPicker.rightClick") }}</small>
     <small v-if="error" aria-live="polite">{{ error }}</small>
   </div>
 </template>

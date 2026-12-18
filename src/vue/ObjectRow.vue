@@ -88,7 +88,7 @@ function openMenu() {
       ref="input"
       v-model="draft"
       v-variable-hints="'all'"
-      aria-label="Rename object"
+      :aria-label="$t('objects.renameObject')"
       maxlength="200"
       @blur="finish()"
       @keydown.stop
@@ -109,7 +109,7 @@ function openMenu() {
           :aria-pressed="booleanRole ? booleanRole === 'target' || booleanOperand : selected"
           :class="{ selected: booleanRole ? booleanRole === 'target' : selected, 'boolean-operand': booleanOperand }"
           @click="select"
-          :title="booleanRole ? 'Use the active picker to choose this object' : 'Rename (F2 or double-click)'"
+          :title="booleanRole ? $t('objects.pickerTitle') : $t('objects.renameTitle')"
           @dblclick="rename"
           @keydown.f2.prevent="rename"
         >
@@ -124,17 +124,17 @@ function openMenu() {
           <ContextMenuItem
             :disabled="!editor.canStyle"
             @select="editor.newGroup(true)"
-            >Group Selection</ContextMenuItem
+            >{{ $t("objects.menu.groupSelection") }}</ContextMenuItem
           >
           <ContextMenuItem
             :disabled="!editor.canStyle"
             @select="editor.duplicate()"
-            >Duplicate</ContextMenuItem
+            >{{ $t("objects.menu.duplicate") }}</ContextMenuItem
           >
           <ContextMenuItem
             :disabled="!editor.canStyle || shapeArea(shape) === null"
             @select="editor.copyStyling(shape.id)"
-            >Copy Styling</ContextMenuItem
+            >{{ $t("objects.menu.copyStyling") }}</ContextMenuItem
           >
           <ContextMenuItem
             v-if="hasCopiedStyling"
@@ -144,12 +144,12 @@ function openMenu() {
               !editor.active.some((s) => shapeArea(s) !== null)
             "
             @select="editor.pasteStyling()"
-            >Paste Styling</ContextMenuItem
+            >{{ $t("objects.menu.pasteStyling") }}</ContextMenuItem
           >
           <ContextMenuItem
             :disabled="!editor.canStyle || editor.isLocked(shape.id)"
             @select="rename"
-            >Rename</ContextMenuItem
+            >{{ $t("objects.menu.rename") }}</ContextMenuItem
           >
         </ContextMenuContent>
       </ContextMenuPortal>
@@ -157,14 +157,14 @@ function openMenu() {
     <button
       class="object-state"
       :disabled="!canToggleObjectState"
-      :aria-label="`${shape.hidden ? 'Show' : 'Hide'} ${shownName}`"
+      :aria-label="shape.hidden ? $t('objects.show', { name: shownName }) : $t('objects.hide', { name: shownName })"
       :aria-pressed="!!shape.hidden"
       :title="
         editor.isObjectHidden(shape.id) && !shape.hidden
-          ? `Hidden by ${editor.inheritedStateSource(shape.id, 'hidden')}; toggles local visibility`
+          ? $t('objects.hiddenBy', { name: editor.inheritedStateSource(shape.id, 'hidden') })
           : shape.hidden
-            ? 'Show object (Alt+click: show only this)'
-            : 'Hide object (Alt+click: show only this)'
+            ? $t('objects.showObject')
+            : $t('objects.hideObject')
       "
       @click="editor.toggleObjectState(shape.id, 'hidden', $event.altKey)"
     >
@@ -173,14 +173,14 @@ function openMenu() {
     <button
       class="object-state"
       :disabled="!canToggleObjectState"
-      :aria-label="`${shape.locked ? 'Unlock' : 'Lock'} ${shownName}`"
+      :aria-label="shape.locked ? $t('objects.unlock', { name: shownName }) : $t('objects.lock', { name: shownName })"
       :aria-pressed="!!shape.locked"
       :title="
         editor.isLocked(shape.id) && !shape.locked
-          ? `Locked by ${editor.inheritedStateSource(shape.id, 'locked')}; toggles local lock`
+          ? $t('objects.lockedBy', { name: editor.inheritedStateSource(shape.id, 'locked') })
           : shape.locked
-            ? 'Unlock object'
-            : 'Lock object'
+            ? $t('objects.unlockObject')
+            : $t('objects.lockObject')
       "
       @click="editor.toggleObjectState(shape.id, 'locked')"
     >

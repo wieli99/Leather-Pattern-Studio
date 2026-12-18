@@ -4,8 +4,8 @@ const grid = defineModel<boolean>("grid", { required: true });
 const objects = defineModel<boolean>("objects", { required: true });
 </script>
 <template>
-  <label><input v-model="grid" type="checkbox" />Grid snap</label>
-  <label title="Snap to object points and align with object edges and centers"
-    ><input v-model="objects" type="checkbox" />Object snap</label
+  <label><input v-model="grid" type="checkbox" />{{ $t("snap.gridSnap") }}</label>
+  <label :title="$t('snap.objectSnapTitle')"
+    ><input v-model="objects" type="checkbox" />{{ $t("snap.objectSnap") }}</label
   >
 </template>

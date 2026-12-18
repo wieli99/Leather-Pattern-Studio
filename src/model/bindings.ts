@@ -11,9 +11,10 @@ import {
 } from "./variables";
 import { onceReferences, REFERENCE_TOKENS } from "./expression";
 import { editableNumber } from "./expression";
+import { modelMessage, type ModelMessage } from "./message";
 
 export type { Binding };
-export type LinkProblem = { shapeId: string; property: string; message: string };
+export type LinkProblem = { shapeId: string; property: string; message: ModelMessage };
 
 /** Value of a link in the property's stored unit (millimetres for lengths). */
 export function evaluateBinding(b: Binding, values: Map<string, VariableValue>): number | null {
@@ -26,7 +27,7 @@ function matches(id: PropertyId, current: number, target: number) {
   return Math.abs(delta) <= 1e-6 * Math.max(1, Math.abs(target));
 }
 
-const shapeLabel = (s: Shape) => (s.name.trim() ? `'${s.name}'` : "an object");
+const shapeLabel = (s: Shape) => (s.name.trim() ? modelMessage("namedObject", { name: s.name }) : modelMessage("anObject"));
 
 // Rotation first: curve widths and heights are world bounding-box sizes that change when
 // the curve turns. Sizes and angles keep the centre, so linked positions apply last.
@@ -54,19 +55,22 @@ export function recomputeShape(
   let next = fit(shape);
   for (const b of bindings) {
     if (!isPropertyId(b.property)) continue;
-    const label = PROPERTIES[b.property].label;
-    const problem = (message: string) => ({ shape, problem: { shapeId: shape.id, property: b.property, message } });
+    const id = b.property;
+    const problem = (message: ModelMessage) => ({ shape, problem: { shapeId: shape.id, property: id, message } });
+    const subject = { property: modelMessage(`properties.${id}`), object: shapeLabel(shape) };
     const value = evaluateBinding(b, values);
-    if (value === null) return problem(`${label} of ${shapeLabel(shape)} uses an invalid formula: ${b.expression}`);
-    const range = propertyValueError(b.property, value);
-    if (range) return problem(`${label} of ${shapeLabel(shape)} ${range}${PROPERTIES[b.property].kind === "length" && /\d$/.test(range) ? " mm" : ""}`);
+    if (value === null) return problem(modelMessage("link.invalidFormula", { ...subject, formula: b.expression }));
+    const range = propertyValueError(id, value);
+    if (range?.rule === "min" || range?.rule === "max")
+      return problem(modelMessage(PROPERTIES[id].kind === "length" ? `link.${range.rule}Length` : `link.${range.rule}`, { ...subject, limit: range.limit }));
+    if (range) return problem(modelMessage(`link.${range.rule}`, subject));
     const current = getProperty(next, b.property);
     if (current === null || matches(b.property, current, value)) continue;
     // Only an image link made with the aspect ratio locked scales the other side.
     const updated = setProperty(next, b.property, value, {
       aspectLocked: !!b.keepAspect && !(bound.has("width") && bound.has("height")),
     });
-    if (!updated) return problem(`${label} of ${shapeLabel(shape)} cannot be set to this value`);
+    if (!updated) return problem(modelMessage("link.cannotSet", subject));
     next = b.property === "x" || b.property === "y" ? updated : fit(updated);
   }
   return { shape: next };
@@ -87,7 +91,7 @@ export function recompute(
     const result = recomputeShape(shape, values);
     if (result.problem) problems.push(result.problem);
     else if (result.shape !== shape && isLocked(shape.id))
-      problems.push({ shapeId: shape.id, property: "", message: `Unlock ${shapeLabel(shape)} to change its linked values` });
+      problems.push({ shapeId: shape.id, property: "", message: modelMessage("link.locked", { object: shapeLabel(shape) }) });
     return result.shape;
   });
   return { doc: { ...doc, shapes }, problems };
@@ -112,7 +116,11 @@ export function pruneBindings(doc: Doc): { doc: Doc; removed: LinkProblem[] } {
         removed.push({
           shapeId: shape.id,
           property: b.property,
-          message: `Unlinked ${isPropertyId(b.property) ? PROPERTIES[b.property].label.toLowerCase() : b.property} of ${shapeLabel(shape)} from ${b.expression}`,
+          message: modelMessage("link.removed", {
+            property: isPropertyId(b.property) ? modelMessage(`propertyNames.${b.property}`) : b.property,
+            object: shapeLabel(shape),
+            formula: b.expression,
+          }),
         });
       return keep;
     });

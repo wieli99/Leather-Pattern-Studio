@@ -4,6 +4,7 @@ import { applyMatrix, shapeMatrix, worldCubics } from "./geometry";
 import { isClosedShape } from "./closedShape";
 import type { Point, Shape } from "./project";
 import type { OffsetJoin } from "./offset";
+import { ModelError } from "./message";
 
 const EPS = 1e-8;
 const TOLERANCE = 0.01;
@@ -84,7 +85,7 @@ function tangent(p: Parametric, t: number): Point {
     v = sub(to, from);
   }
   const size = length(v);
-  if (size < EPS) throw Error("Offset contains a collapsed curve segment.");
+  if (size < EPS) throw new ModelError("errors.offset.collapsedCurve");
   return mul(v, 1/size);
 }
 
@@ -101,7 +102,7 @@ function offsetDerivative(p: Parametric, t: number, signed: number): Point {
       1/(Math.min(1,t+delta)-Math.max(0,t-delta)));
   }
   const scale = 1 + signed*cross(v, p.second(t))/(size*size*size);
-  if (scale <= EPS) throw Error("Offset collapses or develops a cusp.");
+  if (scale <= EPS) throw new ModelError("errors.offset.cusp");
   return mul(v, scale);
 }
 
@@ -118,10 +119,10 @@ function fit(p: Parametric, signed: number, start: number, end: number, out: Cub
     error = Math.max(error, length(sub(cubicAt(curve, i/8), offsetPoint(p, t, signed))));
   }
   if (error <= TOLERANCE) {
-    if (out.length >= MAX_SEGMENTS) throw Error("Offset needs too many curve segments at 0.01 mm accuracy.");
+    if (out.length >= MAX_SEGMENTS) throw new ModelError("errors.offset.tooManySegments");
     out.push(curve);
   } else {
-    if (depth >= 18 || out.length >= MAX_SEGMENTS) throw Error("Offset needs too many curve segments at 0.01 mm accuracy.");
+    if (depth >= 18 || out.length >= MAX_SEGMENTS) throw new ModelError("errors.offset.tooManySegments");
     const mid = (start+end)/2;
     fit(p, signed, start, mid, out, depth+1);
     fit(p, signed, mid, end, out, depth+1);
@@ -153,7 +154,7 @@ function joinCurves(result: Cubic[], previous: Cubic, next: Cubic, anchor: Point
       if (error <= TOLERANCE) break;
       steps*=2;
     }
-    if (steps > MAX_SEGMENTS) throw Error("Offset needs too many curve segments at 0.01 mm accuracy.");
+    if (steps > MAX_SEGMENTS) throw new ModelError("errors.offset.tooManySegments");
     for (let i=0; i<steps; i++) {
       const t0 = Math.atan2(v0.y,v0.x)+sweep*i/steps;
       const t1 = Math.atan2(v0.y,v0.x)+sweep*(i+1)/steps;
@@ -167,26 +168,26 @@ function joinCurves(result: Cubic[], previous: Cubic, next: Cubic, anchor: Point
     return;
   }
   const den = cross(previousTangent,nextTangent);
-  if (Math.abs(den) < 1e-8) throw Error("Offset has incompatible curve tangents.");
+  if (Math.abs(den) < 1e-8) throw new ModelError("errors.offset.tangents");
   const delta = sub(b,a);
   const u = cross(delta,nextTangent)/den;
   const v = cross(delta,previousTangent)/den;
   const miter = add(a,mul(previousTangent,u));
   if (length(sub(miter,anchor)) > Math.max(10*Math.abs(signed),0.01))
-    throw Error("Sharp corner creates an excessive spike; try Rounded corners or a smaller distance.");
+    throw new ModelError("errors.offset.spike");
   if (turn < -1e-7) {
     const straight = (c: Cubic) => {
       const chord=sub(c[3],c[0]), size=length(chord);
       return size>EPS && c.slice(1,3).every(p => Math.abs(cross(sub(p,c[0]),chord))/size < 1e-9);
     };
     if (!straight(previous) || !straight(next))
-      throw Error("Inside curve join cannot preserve offset accuracy; use a smaller distance or smooth the corner.");
+      throw new ModelError("errors.offset.insideJoin");
     // An inside corner trims the two offset branches. Move their end controls
     // with the endpoints so the join keeps each branch's tangent direction.
     const previousShift=sub(miter,a), nextShift=sub(miter,b);
     if (length(previousShift) > length(sub(previous[3],previous[0])) ||
         length(nextShift) > length(sub(next[3],next[0])))
-      throw Error("Offset collapses or reverses part of the outline.");
+      throw new ModelError("errors.offset.reverses");
     previous[2]=add(previous[2],previousShift);
     previous[3]=miter;
     next[0]=miter;
@@ -206,7 +207,7 @@ function intersects(a: Point,b: Point,c: Point,d: Point): boolean {
 
 function validate(curves: Cubic[], closed: boolean, areaSign: number) {
   const points = curves.flatMap((c,i) => flattenCubic(c,0.05).slice(i ? 1 : 0));
-  if (points.length > MAX_CHECK_EDGES) throw Error("Offset outline is too complex to validate.");
+  if (points.length > MAX_CHECK_EDGES) throw new ModelError("errors.offset.tooComplexToValidate");
   const count=points.length-1;
   const edges = Array.from({length:count},(_,i) => ({
     i, a:points[i], b:points[i+1],
@@ -219,13 +220,13 @@ function validate(curves: Cubic[], closed: boolean, areaSign: number) {
     for (const other of active) {
       if (Math.abs(e.i-other.i) <= 1 || closed && Math.abs(e.i-other.i) === count-1) continue;
       if (e.minY > other.maxY || e.maxY < other.minY) continue;
-      if (intersects(e.a,e.b,other.a,other.b)) throw Error("Offset intersects itself.");
+      if (intersects(e.a,e.b,other.a,other.b)) throw new ModelError("errors.offset.selfIntersection");
     }
     active.push(e);
   }
   if (closed) {
     const area=points.slice(0,-1).reduce((sum,p,i) => sum+cross(p,points[i+1]),0)/2;
-    if (Math.sign(area)!==areaSign || Math.abs(area)<EPS) throw Error("Offset collapses the outline.");
+    if (Math.sign(area)!==areaSign || Math.abs(area)<EPS) throw new ModelError("errors.offset.collapses");
   }
 }
 
@@ -235,11 +236,11 @@ export function compactOffset(source: Shape, distance: number, join: OffsetJoin)
   const arc = source.kind === "arc";
   const closed = ellipse || isClosedShape(source);
   if (closed && (ellipse || arc) && distance < 0 && -distance >= minimumEllipseRadius(source)-EPS)
-    throw Error("Offset collapses or develops a cusp.");
+    throw new ModelError("errors.offset.cusp");
   const sourceCurves = ellipse || arc ? [] : worldCubics(source);
-  if (!ellipse && !arc && !sourceCurves.length) throw Error("Offset contains no curve segments.");
+  if (!ellipse && !arc && !sourceCurves.length) throw new ModelError("errors.offset.noCurves");
   if (sourceCurves.length > MAX_SEGMENTS)
-    throw Error("Offset needs too many curve segments at 0.01 mm accuracy.");
+    throw new ModelError("errors.offset.tooManySegments");
   const first = ellipse || arc ? ellipseParam(source) : cubicParam(sourceCurves[0]);
   const arcStart=arc ? Math.atan2(source.points[1].y-source.points[0].y,source.points[1].x-source.points[0].x) : 0;
   const arcSpan=arc ? (source.sweep ?? 0)*Math.PI/180 : 0;
@@ -249,7 +250,7 @@ export function compactOffset(source: Shape, distance: number, join: OffsetJoin)
     second:t => mul(first.second(arcStart+arcSpan*t),arcSpan*arcSpan),
   } : first;
   const area = ellipse || arc ? cross(path.derivative(0),path.second(0)) : sourceCurves.reduce((sum,c) => sum+cubicArea(c),0);
-  if (closed && Math.abs(area) < EPS) throw Error("Closed outline has no area.");
+  if (closed && Math.abs(area) < EPS) throw new ModelError("errors.offset.noArea");
   const signed = closed ? Math.sign(area)*distance : distance;
   const arcSteps=arc ? Math.max(1,Math.ceil(Math.abs(arcSpan)/(Math.PI/2))) : 0;
   const params = ellipse ? Array.from({length:4},(_,i) => ({p:first,start:i*Math.PI/2,end:(i+1)*Math.PI/2}))
@@ -270,19 +271,19 @@ export function compactOffset(source: Shape, distance: number, join: OffsetJoin)
         tangent(before.p,before.end),tangent(after.p,after.start),signed,join);
     }
     result.push(...current);
-    if (result.length > MAX_SEGMENTS) throw Error("Offset needs too many curve segments at 0.01 mm accuracy.");
+    if (result.length > MAX_SEGMENTS) throw new ModelError("errors.offset.tooManySegments");
   }
   if (closed) {
     const before=params.at(-1)!, after=params[0];
     joinCurves(result,pieces.at(-1)!.at(-1)!,pieces[0][0],before.p.point(before.end),
       tangent(before.p,before.end),tangent(after.p,after.start),signed,join);
-    if (result.length > MAX_SEGMENTS) throw Error("Offset needs too many curve segments at 0.01 mm accuracy.");
-    if (!near(result.at(-1)![3],result[0][0])) throw Error("Offset does not close.");
+    if (result.length > MAX_SEGMENTS) throw new ModelError("errors.offset.tooManySegments");
+    if (!near(result.at(-1)![3],result[0][0])) throw new ModelError("errors.offset.notClosed");
     result.at(-1)![3] = result[0][0];
   }
   if (result.some(c => c.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y) ||
       Math.abs(p.x)>1e7 || Math.abs(p.y)>1e7)))
-    throw Error("Offset exceeds document coordinate limits.");
+    throw new ModelError("errors.offset.coordinateLimits");
   validate(result,closed,Math.sign(area));
   const points: Point[]=[result[0][0],...result.map(c=>c[3])];
   const handles=points.map(() => ({incoming:{x:0,y:0},outgoing:{x:0,y:0}}));

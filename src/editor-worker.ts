@@ -1,4 +1,5 @@
 import { DOCUMENT_VERSION } from "./model/project";
+import { versionMismatch } from "./editor/workerErrors";
 import init, { Editor } from "./wasm/leather_document";
 let core: Editor;
 const ready = init().then(() => {
@@ -7,9 +8,8 @@ const ready = init().then(() => {
     typeof core.capabilities !== "function" ||
     !JSON.parse(core.capabilities()).documentVersions.includes(DOCUMENT_VERSION)
   ) {
-    throw Error(
-      "Application and geometry worker versions do not match. Save any existing work and reload the page (Ctrl+Shift+R).",
-    );
+    // The page translates this code; the worker has no interface language.
+    throw Error(versionMismatch);
   }
 });
 self.onmessage = async (event: MessageEvent) => {
@@ -22,6 +22,6 @@ self.onmessage = async (event: MessageEvent) => {
         : core.apply(operation, JSON.stringify(document ?? null), revision);
     self.postMessage({ id, result: JSON.parse(result) });
   } catch (error) {
-    self.postMessage({ id, error: String(error) });
+    self.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
   }
 };

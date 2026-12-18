@@ -51,17 +51,17 @@ export function snapRigidMove(
       const box=target.box;
       for(const axis of ["x","y"] as const) {
         const start=axis==="x" ? box.x : box.y,size=axis==="x" ? box.width : box.height;
-        for(const coordinate of [start,start+size/2,start+size])offer(axis,coordinate-point[axis],1,anchor,{axis,coordinate,objectId:target.shape.id,bounds:box,alignment:coordinate===start+size/2 ? "Center" : "Edge"});
+        for(const coordinate of [start,start+size/2,start+size])offer(axis,coordinate-point[axis],1,anchor,{axis,coordinate,objectId:target.shape.id,bounds:box,alignment:coordinate===start+size/2 ? "center" : "edge"});
       }
       if(point.x<box.x-options.tolerance || point.x>box.x+box.width+options.tolerance || point.y<box.y-options.tolerance || point.y>box.y+box.height+options.tolerance)continue;
       const q=nearestOutline(target.shape,point,options.tolerance/32),d=distance(point,q);
       const horizontal=Math.abs(q.y-box.y)<1e-8 || Math.abs(q.y-box.y-box.height)<1e-8;
       const vertical=Math.abs(q.x-box.x)<1e-8 || Math.abs(q.x-box.x-box.width)<1e-8;
-      if(horizontal && Math.abs(q.x-point.x)<1e-8)offer("y",q.y-point.y,0,anchor,{axis:"y",coordinate:q.y,objectId:target.shape.id,bounds:box,alignment:"Edge"});
-      else if(vertical && Math.abs(q.y-point.y)<1e-8)offer("x",q.x-point.x,0,anchor,{axis:"x",coordinate:q.x,objectId:target.shape.id,bounds:box,alignment:"Edge"});
+      if(horizontal && Math.abs(q.x-point.x)<1e-8)offer("y",q.y-point.y,0,anchor,{axis:"y",coordinate:q.y,objectId:target.shape.id,bounds:box,alignment:"edge"});
+      else if(vertical && Math.abs(q.y-point.y)<1e-8)offer("x",q.x-point.x,0,anchor,{axis:"x",coordinate:q.x,objectId:target.shape.id,bounds:box,alignment:"edge"});
       else if(d<=options.tolerance && (!outline || d<outline.distance))outline={anchor,point:q,distance:d};
     }
-    if(options.objects)for(const guide of options.guides ?? [])offer(guide.axis,guide.coordinate-point[guide.axis],0,anchor,{axis:guide.axis,coordinate:guide.coordinate,objectId:guide.id,bounds:{x:point.x,y:point.y,width:0,height:0},alignment:"Guideline"});
+    if(options.objects)for(const guide of options.guides ?? [])offer(guide.axis,guide.coordinate-point[guide.axis],0,anchor,{axis:guide.axis,coordinate:guide.coordinate,objectId:guide.id,bounds:{x:point.x,y:point.y,width:0,height:0},alignment:"guideline"});
     if(options.grid)for(const axis of ["x","y"] as const)offer(axis,Math.round(point[axis]/options.gridSize)*options.gridSize-point[axis],2,anchor);
   }
   if(pointSnap)return {delta:{x:pointSnap.point.x-pointSnap.anchor.x,y:pointSnap.point.y-pointSnap.anchor.y},anchor:pointSnap.anchor,objectSnapped:true,target:pointSnap.point,guides:[] as SmartGuide[]};

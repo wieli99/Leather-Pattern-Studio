@@ -11,6 +11,7 @@ import {
   type StitchGroup,
 } from "./stitchGeometry";
 import { holeMark } from "./stitchLayers";
+import { modelMessage, type ModelMessage } from "./message";
 
 type Mark = {
   id: string;
@@ -280,7 +281,7 @@ function fitRun(marks: Mark[], closed: boolean, angular = false): DetectedStitch
     }
 }
 
-type Detection = { runs: DetectedStitchRun[]; warning?: string };
+type Detection = { runs: DetectedStitchRun[]; warning?: ModelMessage };
 
 export function detectSvgStitches(shapes: Shape[], tree: readonly ObjectNode[] = [],
   excludedIds: ReadonlySet<string> = new Set()): Detection {
@@ -317,7 +318,7 @@ export function detectSvgStitches(shapes: Shape[], tree: readonly ObjectNode[] =
             );
           });
           if (overlapChecks > 2_000_000) return {
-            runs: [], warning: "Stitch detection skipped because the filled contours are too complex.",
+            runs: [], warning: modelMessage("stitchDetection.tooComplex"),
           };
           if (overlaps) continue;
         }
@@ -341,7 +342,7 @@ export function detectSvgStitches(shapes: Shape[], tree: readonly ObjectNode[] =
     }
     if (candidates > 2000) return {
       runs: [],
-      warning: "Stitch detection skipped because the SVG contains too many candidate marks.",
+      warning: modelMessage("stitchDetection.tooManyMarks"),
     };
   }
   const detected: Detection = { runs: [] };
@@ -384,7 +385,7 @@ function matchRuns(marks: Mark[], splitCorners: boolean): Detection {
       if (gap < Math.max(a.width, b.width, 0.3) * 1.15 || gap > 12) continue;
       if (++candidatePairs > 50_000) return {
         runs: [],
-        warning: "Stitch detection skipped because too many marks are close together.",
+        warning: modelMessage("stitchDetection.tooDense"),
       };
       neighbours[i].push({ index: j, gap, angle: angle(a.center, b.center) });
       neighbours[j].push({ index: i, gap, angle: angle(b.center, a.center) });
@@ -439,7 +440,7 @@ function matchRuns(marks: Mark[], splitCorners: boolean): Detection {
       return {
         runs: [],
         warning:
-          "Stitch detection skipped because a candidate run is too long.",
+          modelMessage("stitchDetection.runTooLong"),
       };
     const endpoint = component.find((vertex) => graph[vertex].size === 1);
     const start = endpoint ?? i;

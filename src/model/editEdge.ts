@@ -8,6 +8,7 @@ import {
   distance,
 } from "./geometry";
 import { edgeMeasurements } from "./edgeMeasurements";
+import { ModelError } from "./message";
 
 /** Resize one visible straight edge about its midpoint, preserving other corners. */
 export function editEdge(
@@ -16,7 +17,7 @@ export function editEdge(
   length: number,
 ): Shape | undefined {
   if (!(length > 0) || !Number.isFinite(length))
-    throw Error("Enter a positive finite length");
+    throw new ModelError("errors.edge.length");
   if (
     shape.kind !== "rectangle" &&
     shape.kind !== "polyline" &&
@@ -103,7 +104,5 @@ export function editEdge(
     if (!Number.isFinite(slope) || Math.abs(slope) < 1e-8) break;
     delta += (length - measured) / slope;
   }
-  throw Error(
-    "This edge length cannot be reached while preserving the corner radius",
-  );
+  throw new ModelError("errors.edge.cornerRadius");
 }

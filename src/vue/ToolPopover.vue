@@ -55,7 +55,7 @@ function escape(event: KeyboardEvent) {
       v-if="compact"
       type="button"
       class="tool-popup-collapse"
-      :aria-label="collapsed ? 'Expand tool settings' : 'Collapse tool settings'"
+      :aria-label="collapsed ? $t('popover.expandTool') : $t('popover.collapseTool')"
       :aria-expanded="!collapsed"
       @click="collapsed = !collapsed"
     >
@@ -66,8 +66,8 @@ function escape(event: KeyboardEvent) {
     <slot />
     <div class="actions tool-popup-footer">
       <slot name="footer">
-        <button :disabled="applyDisabled" @click="settle(props.apply)">Apply</button>
-        <button @click="settle(props.cancel)">Cancel</button>
+        <button :disabled="applyDisabled" @click="settle(props.apply)">{{ $t("common.apply") }}</button>
+        <button @click="settle(props.cancel)">{{ $t("common.cancel") }}</button>
       </slot>
     </div>
   </component>

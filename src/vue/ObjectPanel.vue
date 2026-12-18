@@ -33,6 +33,7 @@ import {
   type ObjectNode,
 } from "../model/objectTree";
 import ObjectRow from "./ObjectRow.vue";
+import { t } from "../i18n";
 import { PanelSelection } from "../model/panelSelection";
 import { flattenObjectTree } from "../model/objectTree";
 const panelSelection = new PanelSelection();
@@ -70,7 +71,7 @@ async function create(
   const id = await editor.newGroup(selection);
   if (id) {
     naming.value = id;
-    draft.value = "Group";
+    draft.value = t("editor.groupName");
   }
 }
 function rename(node: ObjectNode) {
@@ -185,7 +186,7 @@ function down(event: PointerEvent, id: string) {
     label:
       (event.target as HTMLElement)
         .closest(".object-select,.group-select")
-        ?.textContent?.trim() || "Model objects",
+        ?.textContent?.trim() || t("objects.title"),
     count: roots.length,
   });
   // start clears the previous session before installing pointer listeners.
@@ -399,11 +400,11 @@ function keyboardMove(event: KeyboardEvent, id: string) {
   <ObjectPreview v-bind="hoverPreview" />
   <ReorderFloating :state="dragState" />
   <div class="objects-heading">
-    <h2>Model objects</h2>
+    <h2>{{ $t("objects.title") }}</h2>
     <button
       :disabled="!e.canToggleObjectState"
-      aria-label="New Group"
-      title="New Group"
+      :aria-label="$t('objects.newGroup')"
+      :title="$t('objects.newGroup')"
       @click="create()"
     >
       <svg
@@ -460,7 +461,7 @@ function keyboardMove(event: KeyboardEvent, id: string) {
         >
           <button
             class="group-disclosure"
-            :aria-label="`${e.collapsedGroups.has(row.node.id) ? 'Expand' : 'Collapse'} ${editor.displayName(row.node.name)}`"
+            :aria-label="e.collapsedGroups.has(row.node.id) ? $t('objects.expand', { name: editor.displayName(row.node.name) }) : $t('objects.collapse', { name: editor.displayName(row.node.name) })"
             :aria-expanded="!e.collapsedGroups.has(row.node.id)"
             @click="editor.toggleGroupExpanded(row.node.id)"
           >
@@ -470,7 +471,7 @@ function keyboardMove(event: KeyboardEvent, id: string) {
             v-if="naming === row.node.id"
             v-model="draft"
             v-variable-hints="'all'"
-            aria-label="Rename group"
+            :aria-label="$t('objects.renameGroup')"
             maxlength="200"
             :ref="(el) => {
               const input = el as HTMLInputElement | null;
@@ -508,22 +509,22 @@ function keyboardMove(event: KeyboardEvent, id: string) {
                 <ContextMenuItem
                   :disabled="!e.canToggleObjectState"
                   @select="editor.duplicate()"
-                  >Duplicate</ContextMenuItem
+                  >{{ $t("objects.menu.duplicate") }}</ContextMenuItem
                 >
                 <ContextMenuItem
                   :disabled="!e.canToggleObjectState || e.isLocked(row.node.id)"
                   @select="rename(row.node)"
-                  >Rename</ContextMenuItem
+                  >{{ $t("objects.menu.rename") }}</ContextMenuItem
                 >
                 <ContextMenuItem
                   :disabled="!e.canToggleObjectState"
                   @select="create(true)"
-                  >Group Selection</ContextMenuItem
+                  >{{ $t("objects.menu.groupSelection") }}</ContextMenuItem
                 >
                 <ContextMenuItem
                   :disabled="!e.canToggleObjectState"
                   @select="editor.ungroup(row.node.id)"
-                  >Ungroup</ContextMenuItem
+                  >{{ $t("objects.menu.ungroup") }}</ContextMenuItem
                 >
                 <ContextMenuItem
                   :disabled="
@@ -532,7 +533,7 @@ function keyboardMove(event: KeyboardEvent, id: string) {
                     e.isLocked(row.node.id)
                   "
                   @select="editor.delete()"
-                  >Delete Group and Contents</ContextMenuItem
+                  >{{ $t("objects.menu.deleteGroup") }}</ContextMenuItem
                 >
               </ContextMenuContent></ContextMenuPortal
             >
@@ -540,12 +541,12 @@ function keyboardMove(event: KeyboardEvent, id: string) {
           <button
             class="object-state"
             :disabled="!e.canToggleObjectState"
-            :aria-label="`${row.node.hidden ? 'Show' : 'Hide'} ${editor.displayName(row.node.name)}`"
+            :aria-label="row.node.hidden ? $t('objects.show', { name: editor.displayName(row.node.name) }) : $t('objects.hide', { name: editor.displayName(row.node.name) })"
             :aria-pressed="!!row.node.hidden"
             :title="
               e.isObjectHidden(row.node.id) && !row.node.hidden
-                ? `Hidden by ${e.inheritedStateSource(row.node.id, 'hidden')}; toggles local visibility`
-                : 'Toggle group visibility (Alt+click: show only this)'
+                ? $t('objects.hiddenBy', { name: e.inheritedStateSource(row.node.id, 'hidden') })
+                : $t('objects.toggleGroupVisibility')
             "
             @click="editor.toggleGroupState(row.node.id, 'hidden', $event.altKey)"
           >
@@ -554,12 +555,12 @@ function keyboardMove(event: KeyboardEvent, id: string) {
           <button
             class="object-state"
             :disabled="!e.canToggleObjectState"
-            :aria-label="`${row.node.locked ? 'Unlock' : 'Lock'} ${editor.displayName(row.node.name)}`"
+            :aria-label="row.node.locked ? $t('objects.unlock', { name: editor.displayName(row.node.name) }) : $t('objects.lock', { name: editor.displayName(row.node.name) })"
             :aria-pressed="!!row.node.locked"
             :title="
               e.isLocked(row.node.id) && !row.node.locked
-                ? `Locked by ${e.inheritedStateSource(row.node.id, 'locked')}; toggles local lock`
-                : 'Toggle group lock'
+                ? $t('objects.lockedBy', { name: e.inheritedStateSource(row.node.id, 'locked') })
+                : $t('objects.toggleGroupLock')
             "
             @click="editor.toggleGroupState(row.node.id, 'locked')"
           >
@@ -574,19 +575,19 @@ function keyboardMove(event: KeyboardEvent, id: string) {
           "
           class="tree-empty-drop"
           role="group"
-          :aria-label="`Drop into ${editor.displayName(row.node.name)}`"
+          :aria-label="$t('objects.dropInto', { name: editor.displayName(row.node.name) })"
         ></div>
       </div>
     </template>
     <p v-if="!rows.length" key="empty">
-      Your shapes and groups will appear here.
+      {{ $t("objects.empty") }}
     </p>
   </TransitionGroup>
   <div
     v-if="drag?.active"
     class="tree-root-drop"
     role="group"
-    aria-label="Move to top level"
+    :aria-label="$t('objects.moveToTop')"
     :class="{ 'drop-inside': target?.id === 'root' }"
   ></div>
 </template>

@@ -24,11 +24,11 @@ export const hasGeometryBinding = (s: Shape) =>
 
 /**
  * Scale an image uniformly about `p1` so the picked points end up `known` millimetres apart.
- * Returns an error message when the points or the distance cannot define a scale.
+ * Returns why the points or the distance cannot define a scale instead.
  */
-export function calibrateImage(s: Shape, p1: Point, p2: Point, known: number): Shape | string {
+export function calibrateImage(s: Shape, p1: Point, p2: Point, known: number): Shape | "samePoints" | "invalidDistance" {
   const measured = distance(p1, p2);
-  if (measured < minCalibrationSpan) return "Pick two different points.";
-  if (!Number.isFinite(known) || known <= 0) return "Enter a known distance greater than zero.";
+  if (measured < minCalibrationSpan) return "samePoints";
+  if (!Number.isFinite(known) || known <= 0) return "invalidDistance";
   return stretchShape(s, known / measured, known / measured, p1);
 }

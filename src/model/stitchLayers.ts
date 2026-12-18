@@ -4,6 +4,7 @@ import type { StitchTransfer } from "../generated/StitchTransfer";
 import { applyMatrix, inverse, shapeMatrix, localCenter, multiply, identity, distance, distanceToSegment } from "./geometry";
 import { stitchGeometry, stitchEdges, stitchClosed, resolveStitchRun, type StitchGroup } from "./stitchGeometry";
 import { stitchMarks, type StitchSettings } from "./stitch";
+import { ModelError } from "./message";
 
 export function validateStitchTransfers(input: unknown, shapes: Shape[], groups: StitchGroup[]): StitchTransfer[] {
   if (input == null) return [];
@@ -128,7 +129,7 @@ export function stitchPiece(doc: Doc,group: StitchGroup): Shape {
 export function transferMapping(doc: Doc,transfer: StitchTransfer) {
   const master=doc.stitchGroups?.find(g=>g.id===transfer.masterId);
   const target=doc.shapes.find(s=>s.id===transfer.targetId);
-  if (!master || !target) throw Error("A transfer source or receiving piece no longer exists.");
+  if (!master || !target) throw new ModelError("errors.stitch.transferGone");
   const source=stitchPiece(doc,master),sf=pieceFrame(source),tf=pieceFrame(target);
   if (transfer.pose) {
     const b=applyMatrix(tf.matrix,transfer.pose.offset);
@@ -139,7 +140,7 @@ export function transferMapping(doc: Doc,transfer: StitchTransfer) {
   const sc=localCenter(source),tc=localCenter(target);
   const a=(transfer.masterPoints ?? []).map(p=>applyMatrix(shapeMatrix(source),{x:p.x+sc.x,y:p.y+sc.y}));
   const b=(transfer.targetPoints ?? []).map(p=>applyMatrix(shapeMatrix(target),{x:p.x+tc.x,y:p.y+tc.y}));
-  if (a.length!==2 || b.length!==2 || distance(a[0],a[1])<1e-7 || Math.abs(distance(a[0],a[1])-distance(b[0],b[1]))>1e-5) throw Error("This legacy transfer needs repositioning. Remove it and transfer the selected stitching again.");
+  if (a.length!==2 || b.length!==2 || distance(a[0],a[1])<1e-7 || Math.abs(distance(a[0],a[1])-distance(b[0],b[1]))>1e-5) throw new ModelError("errors.stitch.legacyTransfer");
   return {master,source,target,a,b,rotation:Math.atan2(b[1].y-b[0].y,b[1].x-b[0].x)-Math.atan2(a[1].y-a[0].y,a[1].x-a[0].x)};
 }
 export function makeTransfer(doc: Doc,masterId: string,target: Shape,center: Point,rotation: number,placementId: string): StitchTransfer {
@@ -189,7 +190,7 @@ export function receivingStitches(doc: Doc,transfer: StitchTransfer): ReceivingG
 export function receivingWarnings(doc: Doc) {
   return (doc.stitchTransfers ?? []).flatMap(transfer=>{
     try { receivingStitches(doc,transfer); return []; }
-    catch (reason) { return [{ id:transfer.id,masterId:transfer.masterId,targetId:transfer.targetId,message:String(reason) }]; }
+    catch (reason) { return [{ id:transfer.id,masterId:transfer.masterId,targetId:transfer.targetId,message:String(reason),error:reason }]; }
   });
 }
 
@@ -229,7 +230,7 @@ export function copyStitchData(doc: Doc, shapeIds: Set<string>, preserveExternal
 /** Detach retains native guide geometry and exactly the visible contiguous runs. */
 export function detachTransfer(doc: Doc,transfer: StitchTransfer) {
   const result=receivingStitches(doc,transfer);
-  if (!result.included) throw Error("This transfer has no included holes to detach.");
+  if (!result.included) throw new ModelError("errors.stitch.nothingToDetach");
   const {master,source,target,a,b,rotation}=transferMapping(doc,transfer);
   const original=doc.shapes.find(s=>s.id===master.shapeId)!;
   const guide: Shape={...original,id:createId(),name:`${target.name} stitching`,stitchOnly:true,stitchParentId:target.id,hidden:false,locked:false,rotation:0,transform:multiply(mappingMatrix(a[0],b[0],rotation),shapeMatrix(original))};

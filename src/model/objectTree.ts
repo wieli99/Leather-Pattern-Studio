@@ -3,6 +3,7 @@ import type { Shape } from "./project";
 /** Panel order is front to back; geometry remains in drawing order. */
 export type { ObjectNode } from "../generated/ObjectNode";
 import type { ObjectNode } from "../generated/ObjectNode";
+import { ModelError } from "./message";
 
 export function objectTreeFromShapes(shapes: readonly Shape[]): ObjectNode[] {
   return [...shapes]
@@ -116,7 +117,7 @@ export function moveObjectNodes(
         (node.kind === "group" && containsNode(node.children, parentId)),
     )
   )
-    throw Error("Cannot move a group into itself");
+    throw new ModelError("errors.objects.groupIntoItself");
   let inserted = false;
   function insert(nodes: ObjectNode[], parent: string | null): ObjectNode[] {
     if (parent === parentId) {

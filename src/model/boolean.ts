@@ -1,6 +1,7 @@
 import paper from "paper/dist/paper-core";
 import type { Point } from "./project";
 import type { Cubic } from "./curves";
+import { ModelError } from "./message";
 
 export type BooleanOperation = "union" | "subtract" | "intersect" | "exclude";
 /** Closed world-space contours. Holes and nested islands use even-odd filling. */
@@ -15,7 +16,7 @@ export function booleanOutlines(
   outlines: BooleanOutline[],
   requireConnectedUnion = false,
 ): BooleanOutline {
-  if (outlines.length < 2) throw Error("Select at least two closed outlines");
+  if (outlines.length < 2) throw new ModelError("errors.boolean.twoOutlines");
   scope.activate();
   scope.setup(new scope.Size(1, 1));
   const point = (p: Point) => {
@@ -38,7 +39,7 @@ export function booleanOutlines(
           const previous =
             contour[(i + contour.length - 1) % contour.length][3];
           if (Math.hypot(a.x - previous.x, a.y - previous.y) > 1e-7)
-            throw Error("Outline must be closed and continuous");
+            throw new ModelError("errors.boolean.closed");
           // End exactly on the start: a rounding gap would add a tiny closing curve
           // that Paper reports as crossing the first curve.
           const end = i === contour.length - 1 ? contour[0][0] : d;
@@ -46,7 +47,7 @@ export function booleanOutlines(
         }
         path.closePath();
         if (path.getCrossings(path).length)
-          throw Error("Self-intersecting outlines are unsupported.");
+          throw new ModelError("errors.boolean.selfIntersecting");
         compound.addChild(path);
       }
       return compound;
@@ -70,7 +71,7 @@ export function booleanOutlines(
     const boundaries = paths.filter((path) => path.curves.length > 0 && Math.abs(path.area) > 1e-12);
     // Paper's union orients outer boundaries clockwise and holes counterclockwise.
     if (requireConnectedUnion && boundaries.filter(path => path.clockwise).length > 1)
-      throw Error("Join cannot combine visual-only fills and DXF cut outlines into disconnected pieces.");
+      throw new ModelError("errors.boolean.mixedFills");
     return boundaries
       .map((path) =>
         path.curves

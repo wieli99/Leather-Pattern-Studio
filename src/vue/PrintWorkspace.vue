@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import VisibilityIcon from "./VisibilityIcon.vue";
+import { t, errorText } from "../i18n";
 import LockIcon from "./LockIcon.vue";
 import { createId } from "../model/id";
 import { pinchView, pointerScaleFor, TouchGestureRouter } from "../editor/touchGestures";
@@ -220,7 +221,7 @@ const textViewport = ref<InstanceType<typeof Viewport>>();
 const imagePicker = ref<HTMLInputElement>();
 let importGeneration = 0;
 drawing.ready = true;
-drawing.message = "Ready";
+drawing.message = t("status.ready");
 drawing.world = worldFromPixel;
 drawing.screen = worldPixel;
 let syncingDrawing = false;
@@ -254,7 +255,7 @@ drawing.commit = async next => {
     drawing.notify();
     return true;
   } catch (reason) {
-    error.value = String(reason);
+    error.value = errorText(reason);
     return false;
   }
 };
@@ -282,12 +283,12 @@ async function importLocalImage(event: Event) {
   const original = editor.document, tab = active.value, generation = importGeneration;
   try {
     const image = await decodeImageFile(file);
-    if (editor.document !== original || active.value !== tab || importGeneration !== generation) throw Error("Tab or project changed during image import; please try again");
+    if (editor.document !== original || active.value !== tab || importGeneration !== generation) throw Error(t("print.errors.importChanged"));
     syncDrawing();
     syncDrawingView();
     await drawing.insertImage(image);
     selected.value = [...drawing.selected];
-  } catch (reason) { error.value = String(reason); }
+  } catch (reason) { error.value = errorText(reason); }
 }
 function drawingPixel(event: MouseEvent) {
   syncDrawingView();
@@ -417,10 +418,10 @@ const choosingObjects = ref(false);
 let initialToolSelection: string[] | undefined;
 const toolObjectCount=computed(()=>layout.value ? printDescendants(layout.value,selected.value).length : 0);
 const printSelectionError = computed(() => {
-  if (!layout.value) return "Choose at least one object.";
+  if (!layout.value) return t("print.errors.chooseObject");
   const ids = new Set(printDescendants(layout.value,selected.value));
   const items = resolvedPrintItems(editor.document,layout.value).filter(i=>ids.has(i.instance.id));
-  return !items.length ? "Choose at least one object." : items.some(i=>i.hidden || i.locked) ? "Choose visible, unlocked objects." : "";
+  return !items.length ? t("print.errors.chooseObject") : items.some(i=>i.hidden || i.locked) ? t("print.errors.visibleUnlocked") : "";
 });
 function updateToolSelection(ids: string[]) {
   const original = layout.value;
@@ -553,9 +554,9 @@ const moveX = ref("0"),
   turn = ref("0");
 const railToolKeys = { select: "V", move: "G", rotate: "E", mirror: "M", align: "L" } as const;
 const printToolHeading = (value: "move" | "rotate" | "mirror" | "align") =>
-  value === "align" ? "Align and distribute" : transformHeading[value];
+  value === "align" ? t("print.tools.align") : transformHeading(value);
 function railToolLabel(value: keyof typeof railToolKeys) {
-  return `${value === "select" ? "Select" : printToolHeading(value)} (${railToolKeys[value]})`;
+  return t("common.withShortcut", { label: value === "select" ? t("print.tools.select") : printToolHeading(value), key: railToolKeys[value] });
 }
 function commitTransformField(field: "x" | "y" | "angle" | "sx" | "sy", value: number) {
   error.value = "";
@@ -576,7 +577,7 @@ watch(
       y = parseLength(moveY.value, numericBase.units),
       angle = String(turn.value).trim() ? Number(turn.value) : NaN;
     if (x === null || y === null || !Number.isFinite(angle)) {
-      error.value = "Enter finite distances and rotation";
+      error.value = t("print.errors.finiteTransform");
       return;
     }
     error.value = "";
@@ -789,7 +790,7 @@ async function save(value: PrintLayout) {
     )
       throw Error(editor.message);
   } catch (reason) {
-    error.value = String(reason);
+    error.value = errorText(reason);
   } finally {
     busy.value = false;
     void draw();
@@ -838,7 +839,7 @@ async function create() {
       h: number | null = preset?.[1] ?? parseLength(height.value, units.value);
     const m = parseLength(margin.value, units.value);
     if (w === null || h === null || m === null)
-      throw Error("Enter valid paper dimensions and margin");
+      throw Error(t("print.errors.paper"));
     if (landscape.value !== w > h) [w, h] = [h, w];
     printableSize({ width: w, height: h, margin: m });
     if (settingsId.value) {
@@ -863,7 +864,7 @@ async function create() {
     }
     creating.value = false;
   } catch (reason) {
-    error.value = String(reason);
+    error.value = errorText(reason);
   }
 }
 async function addLayout(
@@ -907,7 +908,7 @@ async function openDefaultLayout() {
 async function deleteLayout(id = active.value) {
   const l = layouts.value.find((l) => l.id === id);
   if (!l) return;
-  if (!window.confirm(`Delete print layout “${l.name}”?`)) return;
+  if (!window.confirm(t("print.confirmDelete", { name: l.name }))) return;
   await editor.commit({
     ...editor.document,
     printLayouts: layouts.value.filter((p) => p.id !== l.id),
@@ -942,7 +943,7 @@ async function importSource(id: string) {
       ),
     );
   } catch (reason) {
-    error.value = String(reason);
+    error.value = errorText(reason);
   }
 }
 let tabSession:
@@ -1113,7 +1114,7 @@ function importAt(l: PrintLayout, ids: string[], point: Point) {
   );
   const entries = roots.map((id) => {
     const node = findSource(sourceNodes(editor.document), id);
-    if (!node) throw Error("Source no longer exists");
+    if (!node) throw Error(t("model.errors.print.sourceGone"));
     const shapes = editor.document.shapes.filter((s) =>
       sourceShapeIds(node).includes(s.id),
     );
@@ -1238,7 +1239,7 @@ function sourceMove(event: PointerEvent) {
       };
     } catch (reason) {
       sourceEnd();
-      error.value = String(reason);
+      error.value = errorText(reason);
       return;
     }
   }
@@ -1298,17 +1299,17 @@ function isUnlinked(node: PrintNode) {
 }
 function unlinkHint(node: PrintNode) {
   return isUnlinked(node)
-    ? "Unlinked. Cannot be re-linked; use Undo to restore the link."
+    ? t("print.link.unlinked")
     : layout.value && linkedPrintAncestors(printTree(layout.value), [node.id]).size
-      ? "Unlink from Model. Its imported folder stops following Model membership; other members stay linked individually. Use Undo to restore the link."
-      : "Unlink from Model. Use Undo to restore the link.";
+      ? t("print.link.unlinkFolder")
+      : t("print.link.unlink");
 }
 function unlink(node: PrintNode) {
   if (!canManageObjects.value || !layout.value || isUnlinked(node)) return;
   try {
     void save(unlinkPrintNode(editor.document, layout.value, node.id));
   } catch (reason) {
-    error.value = String(reason);
+    error.value = errorText(reason);
   }
 }
 function editState(id: string, key: "hidden" | "locked") {
@@ -1424,7 +1425,7 @@ function newGroup() {
         {
           kind: "group",
           id,
-          name: "Group",
+          name: t("editor.groupName"),
           x: 0,
           y: 0,
           rotation: 0,
@@ -1692,7 +1693,7 @@ const pageButtons = computed(() => {
                 ? l.height + gutter / 2
                 : l.height / 2)) *
             zoom.value,
-        label: `Add page ${label} ${page.column},${page.row}`,
+        label: t(`print.pages.add.${label}`, { position: `${page.column},${page.row}` }),
       });
     }
   }
@@ -1709,7 +1710,7 @@ function deletePage(page: { column: number; row: number }) {
     void save(deletePrintPages(editor.document, layout.value, [pageKey(page)]));
     selectedPages.value = [];
   } catch (reason) {
-    error.value = String(reason);
+    error.value = errorText(reason);
   }
 }
 const documentArtwork = new WeakMap<
@@ -2235,7 +2236,7 @@ async function paintFrame() {
     front.clearRect(0, 0, el.width, el.height);
     front.drawImage(buffer, 0, 0);
   } catch (reason) {
-    if (token === generation) error.value = String(reason);
+    if (token === generation) error.value = errorText(reason);
   }
 }
 const hoverHandle = ref<string>();
@@ -2722,7 +2723,7 @@ function moveNow(event: PointerEvent) {
       y: event.clientY,
       width: 156,
       height: 28,
-      label: `Page ${numberedPages(g.original).findIndex((p) => pageKey(p) === pageKey(g.source)) + 1}`,
+      label: t("print.pages.page", { n: numberedPages(g.original).findIndex((p) => pageKey(p) === pageKey(g.source)) + 1 }),
       count: 1,
       valid: false,
       image: g.image,
@@ -2760,7 +2761,7 @@ function moveNow(event: PointerEvent) {
       preview.value = undefined;
       selectedPages.value = g.selection;
       pageDestination.value = undefined;
-      error.value = String(reason);
+      error.value = errorText(reason);
     }
     draw();
     return;
@@ -3138,7 +3139,7 @@ function keyboard(event: KeyboardEvent) {
         );
         selectedPages.value = [];
       } catch (reason) {
-        error.value = String(reason);
+        error.value = errorText(reason);
       }
     } else deleteSelection();
     return;
@@ -3183,7 +3184,7 @@ onMounted(() => {
         pageGesture.original
     ) {
       cancel();
-      error.value = "Layout changed during page movement; try again";
+      error.value = t("print.errors.pageMoveChanged");
     }
     if (
       drag &&
@@ -3245,7 +3246,7 @@ defineExpose({
     tag="div"
     class="print-tabs"
     role="tablist"
-    aria-label="Workspace views"
+    :aria-label="$t('print.tabs.label')"
     @keydown="tabKey"
   >
     <button
@@ -3254,14 +3255,14 @@ defineExpose({
       :aria-selected="!layout"
       @click="switchTab('')"
     >
-      Model
+      {{ $t("print.tabs.model") }}
     </button>
     <button
       v-if="defaultTab"
       key="default"
       role="tab"
       aria-selected="false"
-      title="Create an A4 print layout"
+      :title="$t('print.tabs.createA4')"
       :disabled="!e.ready || busy"
       @click="openDefaultLayout"
     >
@@ -3295,12 +3296,12 @@ defineExpose({
             <ContextMenuItem
               :disabled="busy || e.busy"
               @select="openSettings(tab.id)"
-              >Layout settings</ContextMenuItem
+              >{{ $t("print.tabs.settings") }}</ContextMenuItem
             >
             <ContextMenuItem
               :disabled="busy || e.busy"
               @select="deleteLayout(tab.id)"
-              >Delete layout</ContextMenuItem
+              >{{ $t("print.tabs.delete") }}</ContextMenuItem
             >
           </ContextMenuContent></ContextMenuPortal
         >
@@ -3308,7 +3309,7 @@ defineExpose({
     </template>
     <button
       key="create"
-      aria-label="Create print layout"
+      :aria-label="$t('print.dialog.create')"
       :disabled="!e.ready || busy"
       @click="openCreate"
     >
@@ -3320,62 +3321,61 @@ defineExpose({
       ><DialogOverlay class="print-dialog-overlay" /><DialogContent
         class="print-dialog"
         ><DialogTitle>{{
-          settingsId ? "Print layout settings" : "Create print layout"
+          settingsId ? $t("print.dialog.settings") : $t("print.dialog.create")
         }}</DialogTitle
         ><DialogDescription
-          >Choose physical paper dimensions, print margins, and display
-          units.</DialogDescription
+          >{{ $t("print.dialog.description") }}</DialogDescription
         >
         <form @submit.prevent="create">
           <label
-            >Name
+            >{{ $t("print.dialog.name") }}
             <input
               v-model="name"
               @input="nameEdited = true"
               maxlength="200"
-              placeholder="Use paper format" /></label
+              :placeholder="$t('print.dialog.namePlaceholder')" /></label
           ><label
-            >Format
-            <select v-model="format" aria-label="Format">
+            >{{ $t("print.dialog.format") }}
+            <select v-model="format" :aria-label="$t('print.dialog.format')">
               <option v-for="(_, key) in paperFormats" :key="key">
                 {{ key }}
               </option>
-              <option>Custom</option>
+              <option value="Custom">{{ $t("print.dialog.custom") }}</option>
             </select></label
           >
           <label
-            >Units
+            >{{ $t("print.dialog.units") }}
             <select
               :value="units"
-              aria-label="Units"
+              :aria-label="$t('print.dialog.units')"
               @change="
                 changeUnits(
                   ($event.target as HTMLSelectElement).value as UnitMode,
                 )
               "
             >
-              <option value="mm">Millimetres</option>
-              <option value="in-decimal">Decimal inches</option>
-              <option value="in-fractional">Fractional inches</option>
+              <option value="mm">{{ $t("print.dialog.unitModes.mm") }}</option>
+              <option value="in-decimal">{{ $t("print.dialog.unitModes.in-decimal") }}</option>
+              <option value="in-fractional">{{ $t("print.dialog.unitModes.in-fractional") }}</option>
             </select></label
           >
           <template v-if="format === 'Custom'"
-            ><label>Paper width <input v-model="width" required /></label
+            ><label>{{ $t("print.dialog.width") }} <input v-model="width" required /></label
             ><label
-              >Paper height
+              >{{ $t("print.dialog.height") }}
               <input v-model="height" required /></label></template
-          ><label>Margin <input v-model="margin" required /></label>
+          ><label>{{ $t("print.dialog.margin") }} <input v-model="margin" required /></label>
           <div
             class="orientation-segments"
             role="group"
-            aria-label="Paper orientation"
+            :aria-label="$t('print.dialog.orientation')"
           >
             <button
               v-for="wide in [false, true]"
               :key="String(wide)"
               type="button"
-              :aria-label="wide ? 'Landscape' : 'Portrait'"
-              :title="wide ? 'Landscape' : 'Portrait'"
+              :aria-label="wide ? $t('print.dialog.landscape') : $t('print.dialog.portrait')"
+              :title="wide ? $t('print.dialog.landscape') : $t('print.dialog.portrait')"
               :aria-pressed="landscape === wide"
               @click="landscape = wide"
             >
@@ -3403,17 +3403,17 @@ defineExpose({
           </div>
           <p v-if="error" role="alert">{{ error }}</p>
           <div class="print-actions">
-            <DialogClose type="button">Cancel</DialogClose
+            <DialogClose type="button">{{ $t("common.cancel") }}</DialogClose
             ><button :disabled="busy">
-              {{ settingsId ? "Apply settings" : "Create" }}
+              {{ settingsId ? $t("print.dialog.applySettings") : $t("print.dialog.createButton") }}
             </button>
           </div>
         </form></DialogContent
       ></DialogPortal
     ></DialogRoot
   >
-  <section v-if="layout" class="print-workspace" aria-label="Print workspace">
-    <ToolRail v-if="left" aria-label="Print tools">
+  <section v-if="layout" class="print-workspace" :aria-label="$t('print.workspace')">
+    <ToolRail v-if="left" :aria-label="$t('print.tools.label')">
       <RailButton
         v-for="value in ['select', 'move', 'rotate', 'mirror', 'align'] as const"
         :key="value"
@@ -3431,10 +3431,10 @@ defineExpose({
         </span>
       </RailButton>
       <div class="rail-divider" role="separator" />
-      <ToolButton :controller="drawing" :tool="{ id: 'text', key: 'T', label: 'Text' }" />
-      <ToolButton :controller="drawing" :tool="{ id: 'measurement', key: 'D', label: 'Measurements' }" />
-      <ToolButton :controller="drawing" :tool="{ id: 'arrow', key: 'A', label: 'Drawing tools' }" />
-      <RailButton aria-label="Import image" title="Import image" :disabled="!e.ready || busy" @click="imagePicker?.click()"><span class="tool-icon"><ModeIcon mode="image" /></span></RailButton>
+      <ToolButton :controller="drawing" :tool="{ id: 'text', key: 'T' }" />
+      <ToolButton :controller="drawing" :tool="{ id: 'measurement', key: 'D' }" />
+      <ToolButton :controller="drawing" :tool="{ id: 'arrow', key: 'A' }" />
+      <RailButton :aria-label="$t('imageImport.button')" :title="$t('imageImport.button')" :disabled="!e.ready || busy" @click="imagePicker?.click()"><span class="tool-icon"><ModeIcon mode="image" /></span></RailButton>
       <input ref="imagePicker" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg" hidden @change="importLocalImage" />
       <div class="rail-divider" role="separator" />
       <RailHistoryButtons :busy="busy" :before-history="cancel" :fit="fit" />
@@ -3451,7 +3451,8 @@ defineExpose({
       <ConstructionMeasurements :controller="drawing" />
       <canvas
         ref="canvas"
-        aria-label="Print layout canvas"
+        :aria-label="$t('print.canvas')"
+        data-print-canvas
         tabindex="0"
         @pointerenter="clipboardPixel = pixel($event)"
         @pointerleave="
@@ -3497,7 +3498,7 @@ defineExpose({
             left: `${pan.x + (pagePosition(page, layout).x + layout.width) * zoom - 16}px`,
             top: `${pan.y + pagePosition(page, layout).y * zoom + 16}px`,
           }"
-          :aria-label="`Delete page ${page.column},${page.row}`"
+          :aria-label="$t('print.pages.delete', { position: `${page.column},${page.row}` })"
           :disabled="busy"
           @click.stop="deletePage(page)"
         >
@@ -3530,20 +3531,20 @@ defineExpose({
             @reference="editor.setAlignReference($event)"
             @gap="editor.setAlignGap($event)"
           />
-          <small v-if="(printAlign.x || printAlign.y) && !preview && !choosingObjects" role="status">Already arranged this way.</small>
+          <small v-if="(printAlign.x || printAlign.y) && !preview && !choosingObjects" role="status">{{ $t("align.alreadyArranged") }}</small>
         </template>
         <template v-else>
-        <small>{{ transformHelp[tool] }}</small>
+        <small>{{ transformHelp(tool) }}</small>
         <TransformFields
           :tool="tool === 'mirror' ? null : tool"
           :values="{ x: parseLength(moveX, layout.units) ?? 0, y: parseLength(moveY, layout.units) ?? 0, angle: Number(turn), sx: 1, sy: 1 }"
           :unit-symbol="layout.units === 'mm' ? 'mm' : 'in'"
           :units="layout.units"
-          :aria-labels="{ x: 'Print move X', y: 'Print move Y', angle: 'Print rotation' }"
+          :aria-labels="{ x: $t('print.transform.moveX'), y: $t('print.transform.moveY'), angle: $t('print.transform.rotation') }"
 
           :orientation="axes"
           @commit="commitTransformField"
-          @invalid="(field) => error = field === 'angle' ? 'Enter a finite rotation' : 'Enter a valid distance'"
+          @invalid="(field) => error = field === 'angle' ? $t('print.errors.rotation') : $t('print.errors.distance')"
           @orientation="axes = $event"
         />
         <PivotSelector :disabled="choosingObjects" :mode="pivotMode" :placing="placingPivot" @change="setPivotMode" @cancel="cancelPivotPlacement" />
@@ -3551,14 +3552,14 @@ defineExpose({
         <p v-if="error" role="alert">{{ error }}</p>
       </ToolPopover>
     </div>
-    <aside v-if="panel" aria-label="Print objects and settings">
-      <p v-if="!creating && !error && tool === 'select' && drawingState.message !== 'Ready'" role="status">{{ drawingState.message }}</p>
+    <aside v-if="panel" :aria-label="$t('print.panel')">
+      <p v-if="!creating && !error && tool === 'select' && drawingState.message !== $t('status.ready')" role="status">{{ drawingState.message }}</p>
       <PanelSection
         section-key="print-grid-objects"
-        title="Model objects"
+        :title="$t('print.sources.title')"
         class="sidebar-section print-object-section"
       >
-        <div ref="sourceList" class="print-list" aria-label="Model source objects">
+        <div ref="sourceList" class="print-list" :aria-label="$t('print.sources.label')">
           <div
             v-for="row in sourceRows"
             :key="row.node.id"
@@ -3574,7 +3575,7 @@ defineExpose({
           >
             <button
               v-if="row.node.kind === 'group'"
-              :aria-label="`Toggle ${row.node.name}`"
+              :aria-label="$t('print.sources.toggle', { name: row.node.name })"
               @click="toggleCollapse(`source:${row.node.id}`)"
             >
               {{ collapsed.has(`source:${row.node.id}`) ? "▸" : "▾" }}</button
@@ -3592,21 +3593,21 @@ defineExpose({
                   : e.document.shapes.find((s) => s.id === row.node.id)?.name ?? "")
               }}</button
             ><button
-              :aria-label="`Import ${editor.displayName(row.node.kind === 'group' ? row.node.name : e.document.shapes.find((s) => s.id === row.node.id)?.name ?? '')}`"
+              :aria-label="$t('print.sources.importNamed', { name: editor.displayName(row.node.kind === 'group' ? row.node.name : e.document.shapes.find((s) => s.id === row.node.id)?.name ?? '') })"
               :disabled="busy"
               @click="importSource(row.node.id)"
             >
-              Import
+              {{ $t("print.sources.import") }}
             </button>
           </div>
           <p v-if="!sourceRows.length">
-            Create objects on Model, then import them here.
+            {{ $t("print.sources.empty") }}
           </p>
         </div>
       </PanelSection>
       <PanelSection
         section-key="print-instances"
-        title="Print objects"
+        :title="$t('print.objects.title')"
         class="sidebar-section print-object-section"
       >
         <TransitionGroup
@@ -3614,7 +3615,7 @@ defineExpose({
           name="reorder"
           tag="div"
           class="print-list"
-          aria-label="Print object tree"
+          :aria-label="$t('print.objects.tree')"
           @click.capture="
             suppressPrintClick &&
             ($event.preventDefault(), $event.stopPropagation())
@@ -3645,7 +3646,7 @@ defineExpose({
             >
               <button
                 v-if="row.node.kind === 'group'"
-                :aria-label="`Expand ${nodeName(row.node)}`"
+                :aria-label="$t('print.objects.expand', { name: nodeName(row.node) })"
                 @click="toggleCollapse(row.node.id)"
               >
                 {{ collapsed.has(row.node.id) ? "▸" : "▾" }}</button
@@ -3678,32 +3679,32 @@ defineExpose({
                     <ContextMenuItem
                       :disabled="!canManageObjects || !selected.length"
                       @select="duplicate"
-                      >Duplicate</ContextMenuItem
+                      >{{ $t("print.objects.duplicate") }}</ContextMenuItem
                     >
                     <ContextMenuItem
                       :disabled="
                         !canManageObjects || !movableSelection().length
                       "
                       @select="newGroup"
-                      >Group</ContextMenuItem
+                      >{{ $t("print.objects.group") }}</ContextMenuItem
                     >
                     <ContextMenuItem
                       :disabled="
                         !canManageObjects || !movableSelection().length
                       "
                       @select="deleteSelection"
-                      >Delete</ContextMenuItem
+                      >{{ $t("print.objects.delete") }}</ContextMenuItem
                     >
                   </ContextMenuContent></ContextMenuPortal
                 > </ContextMenuRoot
               ><button
-                :aria-label="`${row.hidden ? 'Show' : 'Hide'} print ${nodeName(row.node)}`"
+                :aria-label="row.hidden ? $t('print.objects.show', { name: nodeName(row.node) }) : $t('print.objects.hide', { name: nodeName(row.node) })"
                 :disabled="!canManageObjects"
                 @click="editState(row.node.id, 'hidden')"
               >
                 <VisibilityIcon :hidden="!!row.hidden" /></button
               ><button
-                :aria-label="`${row.locked ? 'Unlock' : 'Lock'} print ${nodeName(row.node)}`"
+                :aria-label="row.locked ? $t('print.objects.unlock', { name: nodeName(row.node) }) : $t('print.objects.lock', { name: nodeName(row.node) })"
                 :disabled="!canManageObjects"
                 @click="editState(row.node.id, 'locked')"
               >
@@ -3719,7 +3720,7 @@ defineExpose({
                 @pointerdown.stop
               >
                 <button
-                  :aria-label="`${isUnlinked(row.node) ? 'Unlinked' : 'Unlink'} print ${nodeName(row.node)}`"
+                  :aria-label="isUnlinked(row.node) ? $t('print.objects.unlinked', { name: nodeName(row.node) }) : $t('print.objects.unlink', { name: nodeName(row.node) })"
                   :disabled="!canManageObjects || isUnlinked(row.node)"
                   @click.stop="unlink(row.node)"
                 ><LinkIcon :broken="isUnlinked(row.node)" /></button>
@@ -3730,26 +3731,25 @@ defineExpose({
             v-if="printDragState"
             key="end"
             class="print-end-drop"
-            aria-label="Move to end of Print objects"
+            :aria-label="$t('print.objects.moveToEnd')"
           />
           <p v-if="!rows.length" key="empty">
-            Import objects or folders from Model.
+            {{ $t("print.objects.empty") }}
           </p>
         </TransitionGroup>
       </PanelSection>
-      <section class="sidebar-section" aria-label="Pages">
-        <h2>Pages</h2>
+      <section class="sidebar-section" :aria-label="$t('print.pages.title')">
+        <h2>{{ $t("print.pages.title") }}</h2>
         <p>
-          Hold Ctrl and drag blank paper on the canvas to move a page to an
-          insertion edge. Pages with spanning artwork cannot move.
+          {{ $t("print.pages.help") }}
         </p>
         <ul class="page-contents">
           <li v-for="entry in listedPages" :key="pageKey(entry.page)">
-            Page {{ entry.number }}
+            {{ $t("print.pages.page", { n: entry.number }) }}
             <ul>
               <li v-for="item in entry.items" :key="item.instance.id">
                 {{ item.instance.name ?? item.source.name
-                }}<span v-if="item.hidden"> (hidden)</span>
+                }}<span v-if="item.hidden"> {{ $t("print.pages.hidden") }}</span>
               </li>
             </ul>
           </li>
@@ -3760,18 +3760,13 @@ defineExpose({
         {{ error }}
       </p>
       <p class="print-help">
-        Drag to move. Select Rotate and drag to rotate; Rotation snaps to 1°,
-        Shift 5°, Ctrl 10°; Alt rotates freely. Space-drag pans. Alt bypasses
-        snapping. Source geometry stays linked until you unlink it in Print objects.
+        {{ $t("print.help") }}
       </p>
     </aside>
   </section>
   <AppFooter v-if="layout && bottom" class="print-status" print-active canvas=".print-canvas">
     <span class="status-message"
-      >{{ formatLength(layout.width, layout.units) }} ×
-      {{ formatLength(layout.height, layout.units) }}
-      {{ layout.units === "mm" ? "mm" : "in" }} ·
-      {{ layout.pages.length }} pages</span
+      >{{ $t("print.status", { width: formatLength(layout.width, layout.units), height: formatLength(layout.height, layout.units), unit: layout.units === "mm" ? "mm" : "in", n: layout.pages.length }, layout.pages.length) }}</span
     >
     <div class="center-settings">
       <SnapToggles v-model:grid="snap" v-model:objects="objectSnap" />

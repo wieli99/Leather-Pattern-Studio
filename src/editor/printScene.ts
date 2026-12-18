@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { displayTemplate } from "../model/variables";
 import { textFamily, measureText } from "../model/text";
 import { flattenContours } from "../model/flattenOutline";
@@ -186,7 +187,7 @@ export function printShapeSvg(
       if (["skiving", "glueing", "cutout"].includes(shape.fillMode ?? "")) {
         const box = bounds([{ ...shape, rotation: 0, transform: undefined }]);
         if (box.width + box.height > 200000)
-          throw Error("Patterned fill is too large to print");
+          throw Error(t("printExport.errors.patternSize"));
         const hatch: string[] = [];
         if (shape.fillMode === "glueing") {
           for (let y = box.y + 2; y <= box.y + box.height - 2; y += 4) {

@@ -1,6 +1,8 @@
 import { isIndicator } from "../model/indicators";
 import { variants, pointCount, type Mode } from "./construction";
 import { groupKeys, transformShortcuts } from "../vue/tools";
+import { toolName } from "../vue/toolCatalog";
+import { t } from "../i18n";
 export interface HintState {
   mode: Mode;
   units?: string;
@@ -69,31 +71,31 @@ function canvasHelp(s: HintState, hint: EditorHint): EditorHint {
     if (!controls.some((row) => row.id === "buttons"))
       controls.push({
         id: "buttons",
-        gesture: "Enter / Space on a button",
-        action: "Activate button",
+        gesture: t("hint.gestures.enterSpaceButton"),
+        action: t("hint.controls.activateButton"),
       });
     for (let i = controls.length - 1; i >= 0; i--)
       if (["values", "fields", "continue-fields"].includes(controls[i].id))
         controls.splice(i, 1);
     controls.push({
       id: "fields",
-      gesture: "Tab / Shift+Tab",
-      action: "Next / previous control",
+      gesture: t("hint.gestures.tabShiftTab"),
+      action: t("hint.controls.nextPreviousControl"),
     });
   }
   controls.push(
-    { id: "pan", gesture: "Space+drag / Middle-drag", action: "Pan" },
+    { id: "pan", gesture: t("hint.gestures.spaceDragMiddleDrag"), action: t("hint.controls.pan") },
     ...(!s.stitch?.transferPlacement
-      ? [{ id: "scroll", gesture: "Scroll", action: "Pan" }]
+      ? [{ id: "scroll", gesture: t("hint.gestures.scroll"), action: t("hint.controls.pan") }]
       : []),
-    { id: "zoom", gesture: "Ctrl/⌘+scroll", action: "Zoom" },
-    { id: "fit", gesture: "Ctrl/⌘+Shift+F", action: "Fit all" },
+    { id: "zoom", gesture: t("hint.gestures.ctrlCmdScroll"), action: t("hint.controls.zoom") },
+    { id: "fit", gesture: t("hint.gestures.ctrlCmdShiftF"), action: t("hint.controls.fitAll") },
   );
   if (s.selected.length)
     controls.push({
       id: "fit-selection",
-      gesture: "Shift+F",
-      action: "Fit selection",
+      gesture: t("hint.gestures.shiftF"),
+      action: t("hint.controls.fitSelection"),
     });
   return { action: hint.action, controls };
 }
@@ -104,22 +106,7 @@ export function editorHint(
 ): EditorHint {
   const hint = buildHint(s, editing, numeric);
   if (editing) return hint;
-  return canvasHelp(s, {
-    ...hint,
-    controls: hint.controls.map((row) => ({
-      ...row,
-      gesture: row.gesture
-        .replace(/Wheel/g, "Scroll")
-        .replace(/wheel/g, "scroll")
-        .replace(/Right click/g, "Right-click"),
-      action:
-        row.id === "snap" && row.action.startsWith("Bypass")
-          ? "Bypass object/grid snapping"
-          : row.id === "fields"
-            ? "Next / previous control"
-            : row.action,
-    })),
-  });
+  return canvasHelp(s, hint);
 }
 function buildHint(
   s: HintState,
@@ -129,155 +116,155 @@ function buildHint(
   const controls: HintControl[] = [];
   const add = (id: string, gesture: string, action: string) =>
     controls.push({ id, gesture, action });
-  let action = "Click an edge or drag to select.";
+  let action = t("hint.actions.clickEdgeDragSelect");
   if (editing) {
-    action = editing === "text" ? "Edit the text." : "Enter a value.";
+    action = editing === "text" ? t("hint.actions.editText") : t("hint.actions.enterValue");
     const arrayCancel =
       s.arrayStage !== "review" && s.arrayHasConfirmedPlacement
-        ? "Restore previous point"
-        : "Discard array preview";
+        ? t("hint.controls.restorePreviousPoint")
+        : t("hint.controls.discardArrayPreview");
     add(
       "confirm",
-      editing === "text" ? "Ctrl/⌘+Enter" : "Enter",
+      editing === "text" ? t("hint.gestures.ctrlCmdEnter") : t("hint.gestures.enter"),
       s.objectPicker && ["array", "transform"].includes(editing)
-        ? "Confirm value"
+        ? t("hint.controls.confirmValue")
         : editing === "array"
           ? s.arrayStage === "review"
-            ? "Apply copies"
-            : "Confirm point"
+            ? t("hint.controls.applyCopies")
+            : t("hint.controls.confirmPoint")
           : editing === "path-copy" || editing === "measurement"
-            ? "Confirm value"
-            : "Apply",
+            ? t("hint.controls.confirmValue")
+            : t("hint.controls.apply"),
     );
     add(
       "cancel",
-      "Esc",
+      t("hint.gestures.esc"),
       editing === "array"
         ? arrayCancel
         : editing === "transform" && s.placingPivot
-          ? "Restore previous pivot"
+          ? t("hint.controls.restorePreviousPivot")
           : editing === "path-copy"
-            ? "Discard preview"
+            ? t("hint.controls.discardPreview")
             : ["transform", "stitch"].includes(editing)
-              ? "Discard preview"
-              : "Cancel edit",
+              ? t("hint.controls.discardPreview")
+              : t("hint.controls.cancelEdit"),
     );
     if (editing === "text") {
-      add("newline", "Enter", "New line");
-      add("outside", "Click outside", "Apply");
+      add("newline", t("hint.gestures.enter"), t("hint.controls.newLine"));
+      add("outside", t("hint.gestures.clickOutside"), t("hint.controls.apply"));
     } else if (["property", "rename"].includes(editing))
-      add("blur", "Leave field", "Apply");
+      add("blur", t("hint.gestures.leaveField"), t("hint.controls.apply"));
     if (numeric) {
-      add("field-step", "Up / Down", "Adjust by the field step");
-      add("field-wheel", "Alt+scroll", "Adjust value");
-      add("field-modifiers", "Shift / Ctrl with Alt+scroll", "Steps of 5 / 10");
+      add("field-step", t("hint.gestures.upDown"), t("hint.controls.adjustByFieldStep"));
+      add("field-wheel", t("hint.gestures.altScroll"), t("hint.controls.adjustValue"));
+      add("field-modifiers", t("hint.gestures.shiftCtrlAltScroll"), t("hint.controls.stepsOf5Or10"));
     }
-    add("fields", "Tab / Shift+Tab", "Next / previous control");
+    add("fields", t("hint.gestures.tabShiftTab"), t("hint.controls.nextPreviousControl"));
     return { action, controls };
   }
   if (s.objectPicker && !s.array) {
-    action = "Choose visible, unlocked source objects.";
-    add("selection", "Shift+click", "Add or remove source objects");
-    add("confirm", "Right-click on canvas", "Confirm selection");
-    add("cancel", "Esc", "Discard preview");
+    action = t("hint.actions.chooseVisibleUnlockedSourceObjects");
+    add("selection", t("hint.gestures.shiftClick"), t("hint.controls.addRemoveSourceObjects"));
+    add("confirm", t("hint.gestures.rightClickCanvas"), t("hint.controls.confirmSelection"));
+    add("cancel", t("hint.gestures.esc"), t("hint.controls.discardPreview"));
     return { action, controls };
   }
   if (s.array) {
     action =
       s.arrayStage === "center"
-        ? "Select center point."
+        ? t("hint.actions.selectCenterPoint")
         : s.arrayStage === "endpoint1"
-          ? "Select endpoint 1."
+          ? t("hint.actions.selectEndpoint1")
           : s.arrayStage === "endpoint2"
-            ? "Select endpoint 2."
-            : "Review the array.";
+            ? t("hint.actions.selectEndpoint2")
+            : t("hint.actions.reviewArray");
     if (s.objectPicker) {
-      action = "Choose visible, unlocked source objects.";
-      add("selection", "Shift+click", "Add or remove source objects");
+      action = t("hint.actions.chooseVisibleUnlockedSourceObjects");
+      add("selection", t("hint.gestures.shiftClick"), t("hint.controls.addRemoveSourceObjects"));
     }
     if (!s.objectPicker && s.arrayStage !== "review") {
-      add("angles", "Shift", "Snap direction to 45°");
-      add("axes", "X / Y", "Constrain axis; repeat to release");
-      add("snap", "Alt", "Bypass object/grid snapping");
+      add("angles", t("hint.gestures.shift"), t("hint.controls.snapDirection45"));
+      add("axes", t("hint.gestures.xY"), t("hint.controls.constrainAxisRepeatRelease"));
+      add("snap", t("hint.gestures.alt"), t("hint.controls.bypassObjectGridSnapping"));
     }
     add(
       "count",
-      "Shift+scroll",
+      t("hint.gestures.shiftScroll"),
       s.array.kind === "rectangular" && s.arrayStage === "endpoint2"
-        ? "Change Repeat"
-        : "Change Number",
+        ? t("hint.controls.changeRepeat")
+        : t("hint.controls.changeNumber"),
     );
     if (s.array.kind === "radial" && !s.objectPicker)
-      add("center", "V", "Reposition center");
-    add("fields", "Tab / Shift+Tab", "Next / previous control");
+      add("center", "V", t("hint.controls.repositionCenter"));
+    add("fields", t("hint.gestures.tabShiftTab"), t("hint.controls.nextPreviousControl"));
     add(
       "confirm",
-      "Enter on canvas / Right-click",
+      t("hint.gestures.enterCanvasRightClick"),
       s.objectPicker
-        ? "Confirm selection"
+        ? t("hint.controls.confirmSelection")
         : s.arrayStage === "review"
-          ? "Apply copies"
-          : "Confirm point",
+          ? t("hint.controls.applyCopies")
+          : t("hint.controls.confirmPoint"),
     );
     add(
       "cancel",
-      "Esc",
+      t("hint.gestures.esc"),
       s.arrayStage === "review"
-        ? "Discard array preview"
+        ? t("hint.controls.discardArrayPreview")
         : s.arrayHasConfirmedPlacement
-          ? "Restore previous point"
-          : "Discard array preview",
+          ? t("hint.controls.restorePreviousPoint")
+          : t("hint.controls.discardArrayPreview"),
     );
     return { action, controls };
   }
   if (s.pathCopy) {
     action = s.pathCopy.picker
-      ? `Choose ${s.pathCopy.picker} on the canvas or in Model objects.`
-      : "Review copies along the path.";
-    add("apply", "Enter on canvas / Right-click", "Apply");
-    add("cancel", "Esc", "Discard preview");
-    add("fields", "Tab / Shift+Tab", "Next / previous control");
+      ? s.pathCopy.picker === "source" ? t("hint.actions.chooseSourceCanvasModelObjects") : t("hint.actions.choosePathCanvasModelObjects")
+      : t("hint.actions.reviewCopiesAlongPath");
+    add("apply", t("hint.gestures.enterCanvasRightClick"), t("hint.controls.apply"));
+    add("cancel", t("hint.gestures.esc"), t("hint.controls.discardPreview"));
+    add("fields", t("hint.gestures.tabShiftTab"), t("hint.controls.nextPreviousControl"));
     return { action, controls };
   }
   if (s.booleanOperation) {
     action =
       s.boolean?.picker === "target"
-        ? "Choose a target from the original objects."
+        ? t("hint.actions.chooseTargetOriginalObjects")
         : s.boolean?.picker === "cutters"
-          ? "Choose objects to add or remove from the operation."
-          : "Review the result, or activate a picker to change the objects.";
+          ? t("hint.actions.chooseObjectsAddRemoveOperation")
+          : t("hint.actions.reviewResultActivatePickerChange");
     if (s.boolean?.picker !== "target")
-      add("apply", "Enter on canvas / Right-click", "Apply");
-    add("buttons", "Enter / Space on a button", "Activate button");
-    add("fields", "Tab / Shift+Tab", "Next / previous control");
-    add("cancel", "Esc", "Discard preview");
+      add("apply", t("hint.gestures.enterCanvasRightClick"), t("hint.controls.apply"));
+    add("buttons", t("hint.gestures.enterSpaceButton"), t("hint.controls.activateButton"));
+    add("fields", t("hint.gestures.tabShiftTab"), t("hint.controls.nextPreviousControl"));
+    add("cancel", t("hint.gestures.esc"), t("hint.controls.discardPreview"));
     return { action, controls };
   }
   if (s.stitchMode) {
     if (s.stitch?.tool === null)
       return {
-        action: "Select a stitching tool below, or click a line to edit it.",
+        action: t("hint.actions.selectStitchingToolBelowClick"),
         controls: [
-          { id: "stitch-exit", gesture: "Esc", action: "Return to Select" },
+          { id: "stitch-exit", gesture: t("hint.gestures.esc"), action: t("hint.controls.returnSelect") },
           {
             id: "stitch-select",
-            gesture: "Shift+click",
-            action: "Toggle stitch line selection",
+            gesture: t("hint.gestures.shiftClick"),
+            action: t("hint.controls.toggleStitchLineSelection"),
           },
           {
             id: "stitch-all",
-            gesture: "Alt+click / Alt+Shift+click",
-            action: "Select all stitching of a piece / add it",
+            gesture: t("hint.gestures.altClickAltShiftClick"),
+            action: t("hint.controls.selectAllStitchingPieceAdd"),
           },
           {
             id: "stitch-holes",
-            gesture: "Ctrl+click / Ctrl+Shift+click",
-            action: "Select hole / toggle holes",
+            gesture: t("hint.gestures.ctrlClickCtrlShiftClick"),
+            action: t("hint.controls.selectHoleToggleHoles"),
           },
           {
             id: "stitch-delete",
-            gesture: "Delete",
-            action: "Delete selected stitching (Undo available)",
+            gesture: t("hint.gestures.delete"),
+            action: t("hint.controls.deleteSelectedStitching"),
           },
         ],
       };
@@ -287,261 +274,261 @@ function buildHint(
     )
       return {
         action:
-          "Select lines for the operation, then review the preview.",
+          t("hint.actions.selectLinesForOperationThen"),
         controls: [
           {
             id: "stitch-select",
-            gesture: "Shift+click",
-            action: "Add or remove lines",
+            gesture: t("hint.gestures.shiftClick"),
+            action: t("hint.controls.addRemoveLines"),
           },
           {
             id: "stitch-apply",
-            gesture: "Enter / Right-click",
-            action: "Apply operation",
+            gesture: t("hint.gestures.enterRightClick"),
+            action: t("hint.controls.applyOperation"),
           },
-          { id: "stitch-cancel", gesture: "Esc", action: "Discard preview" },
+          { id: "stitch-cancel", gesture: t("hint.gestures.esc"), action: t("hint.controls.discardPreview") },
         ],
       };
     if (s.stitch?.tool === "continue")
       return {
         action:
-          "Continue the selected section; review its spacing.",
+          t("hint.actions.continueSelectedSectionReviewSpacing"),
         controls: [
           {
             id: "continue-apply",
-            gesture: "Enter / Right-click",
-            action: "Apply continuation",
+            gesture: t("hint.gestures.enterRightClick"),
+            action: t("hint.controls.applyContinuation"),
           },
           {
             id: "continue-cancel",
-            gesture: "Esc",
-            action: "Discard continuation",
+            gesture: t("hint.gestures.esc"),
+            action: t("hint.controls.discardContinuation"),
           },
           {
             id: "continue-fields",
-            gesture: "Tab / Shift+Tab",
-            action: "Next / previous field",
+            gesture: t("hint.gestures.tabShiftTab"),
+            action: t("hint.controls.nextPreviousField"),
           },
         ],
       };
     if (s.stitch?.transferPlacement)
       return {
         action:
-          "Click to place the transfer preview, then confirm it.",
+          t("hint.actions.clickPlaceTransferPreviewThen"),
         controls: [
           {
             id: "transfer-apply",
-            gesture: "Enter / Right-click",
-            action: "Confirm placed transfer",
+            gesture: t("hint.gestures.enterRightClick"),
+            action: t("hint.controls.confirmPlacedTransfer"),
           },
           {
             id: "transfer-rotate",
-            gesture: "Wheel / Shift / Alt",
-            action: "Rotate 1° / 5° / free",
+            gesture: t("hint.gestures.scrollShiftAlt"),
+            action: t("hint.controls.transferRotationSteps"),
           },
 
-          { id: "transfer-cancel", gesture: "Esc", action: "Cancel transfer" },
+          { id: "transfer-cancel", gesture: t("hint.gestures.esc"), action: t("hint.controls.cancelTransfer") },
         ],
       };
     return {
       action: s.stitch?.editingHoles
-        ? "Ctrl-click a hole; Ctrl+Shift-click to add or remove holes."
+        ? t("hint.actions.ctrlClickHoleCtrlShift")
         : s.stitch?.addingRun
-          ? "Click the edge where the new run starts."
-          : "Hover an edge to preview stitching; click to place or select.",
+          ? t("hint.actions.clickEdgeWhereNewRun")
+          : t("hint.actions.hoverEdgePreviewStitchingClick"),
       controls: [
         {
           id: "stitch-all",
-          gesture: "Alt+click / Alt+Shift+click",
-          action: "Select all stitching of a piece / add it",
+          gesture: t("hint.gestures.altClickAltShiftClick"),
+          action: t("hint.controls.selectAllStitchingPieceAdd"),
         },
         {
           id: "stitch-holes",
-          gesture: "Ctrl+click / Ctrl+Shift+click",
-          action: "Select hole / toggle holes",
+          gesture: t("hint.gestures.ctrlClickCtrlShiftClick"),
+          action: t("hint.controls.selectHoleToggleHoles"),
         },
         {
           id: "stitch-place",
-          gesture: "Shift+click new adjacent edge",
-          action: "Place and merge compatible neighboring stitching",
+          gesture: t("hint.gestures.shiftClickNewAdjacentEdge"),
+          action: t("hint.controls.placeMergeCompatibleNeighboringStitching"),
         },
         {
           id: "stitch-merge",
-          gesture: s.stitch?.editingHoles ? "Ctrl+Shift+click" : "Shift+click",
+          gesture: s.stitch?.editingHoles ? t("hint.gestures.ctrlShiftClick") : t("hint.gestures.shiftClick"),
           action: s.stitch?.editingHoles
-            ? "Add or remove holes from the selection"
-            : "Toggle lines; Shift-click a free part of the same edge to continue",
+            ? t("hint.controls.addRemoveHolesSelection")
+            : t("hint.controls.toggleLinesShiftClickFree"),
         },
         {
           id: "stitch-apply",
-          gesture: "Enter",
-          action: "Apply operation",
+          gesture: t("hint.gestures.enter"),
+          action: t("hint.controls.applyOperation"),
         },
         {
           id: "stitch-cancel",
-          gesture: "Esc",
-          action: "Cancel operation",
+          gesture: t("hint.gestures.esc"),
+          action: t("hint.controls.cancelOperation"),
         },
         {
           id: "stitch-delete",
-          gesture: "Delete",
-          action: "Delete selected lines (Undo available)",
+          gesture: t("hint.gestures.delete"),
+          action: t("hint.controls.deleteSelectedLines"),
         },
       ],
     };
   }
   const n = s.pending.length;
   if (s.guideDrag) {
-    action = "Drag to position the guideline.";
+    action = t("hint.actions.dragPositionGuideline");
     add(
       "guide-step",
-      "Drag",
-      s.units && s.units !== "mm" ? "1/16 in steps" : "1 mm steps",
+      t("hint.gestures.drag"),
+      s.units && s.units !== "mm" ? t("hint.controls.stepsSixteenthInch") : t("hint.controls.stepsOneMm"),
     );
     add(
       "guide-coarse",
-      "Ctrl",
-      s.units && s.units !== "mm" ? "1 in steps" : "10 mm steps",
+      t("hint.gestures.ctrl"),
+      s.units && s.units !== "mm" ? t("hint.controls.stepsOneInch") : t("hint.controls.stepsTenMm"),
     );
     add(
       "guide-medium",
-      "Shift",
-      s.units && s.units !== "mm" ? "1/4 in steps" : "5 mm steps",
+      t("hint.gestures.shift"),
+      s.units && s.units !== "mm" ? t("hint.controls.stepsQuarterInch") : t("hint.controls.stepsFiveMm"),
     );
-    add("snap", "Alt", "Free placement");
-    add("guide-remove", "Drop on ruler", "Remove guideline");
-    add("cancel", "Esc", "Cancel guideline drag");
+    add("snap", t("hint.gestures.alt"), t("hint.controls.freePlacement"));
+    add("guide-remove", t("hint.gestures.dropRuler"), t("hint.controls.removeGuideline"));
+    add("cancel", t("hint.gestures.esc"), t("hint.controls.cancelGuidelineDrag"));
   } else if (s.gesture?.kind === "vertex" && !s.gesture.handleSide) {
-    action = "Drag to move the anchor.";
-    add("angle", "Shift", "Constrain movement to 45°");
-    add("snap", "Alt", "Bypass grid/object snapping");
-    add("cancel", "Esc", "Cancel edit");
+    action = t("hint.actions.dragMoveAnchor");
+    add("angle", t("hint.gestures.shift"), t("hint.controls.constrainMovement45"));
+    add("snap", t("hint.gestures.alt"), t("hint.controls.bypassObjectGridSnapping"));
+    add("cancel", t("hint.gestures.esc"), t("hint.controls.cancelEdit"));
   } else if (s.placingPivot) {
-    action = "Click to place the pivot.";
-    add("snap", "Alt", "Bypass snapping");
-    add("cancel", "Esc", "Restore previous pivot");
+    action = t("hint.actions.clickPlacePivot");
+    add("snap", t("hint.gestures.alt"), t("hint.controls.bypassObjectGridSnapping"));
+    add("cancel", t("hint.gestures.esc"), t("hint.controls.restorePreviousPivot"));
   } else if (s.alignActive) {
-    action = "Choose a horizontal and/or vertical arrangement.";
-    add("apply", "Enter / Right-click", "Apply alignment");
-    add("cancel", "Esc", "Discard alignment preview");
+    action = t("hint.actions.chooseHorizontalVerticalArrangement");
+    add("apply", t("hint.gestures.enterRightClick"), t("hint.controls.applyAlignment"));
+    add("cancel", t("hint.gestures.esc"), t("hint.controls.discardAlignmentPreview"));
   } else if (s.calibration) {
     if (s.calibration.stage === "review") {
-      action = "Enter the real distance between the two points.";
-      add("apply", "Enter / Right-click", "Scale the image");
-      add("values", "Tab", "Edit known distance");
-      add("cancel", "Esc", "Discard calibration");
+      action = t("hint.actions.enterRealDistanceBetweenTwo");
+      add("apply", t("hint.gestures.enterRightClick"), t("hint.controls.scaleImage"));
+      add("values", t("hint.gestures.tab"), t("hint.controls.editKnownDistance"));
+      add("cancel", t("hint.gestures.esc"), t("hint.controls.discardCalibration"));
     } else {
-      action = `Click point ${s.calibration.stage === "point1" ? 1 : 2} on the image.`;
-      if (s.calibration.stage === "point2" || s.calibration.confirmed) add("angle", "Shift", "Constrain to 45°");
-      add("cancel", "Esc", s.calibration.confirmed ? "Keep the previous point" : s.calibration.stage === "point2" ? "Pick point 1 again" : "Discard calibration");
+      action = s.calibration.stage === "point1" ? t("hint.actions.clickPoint1Image") : t("hint.actions.clickPoint2Image");
+      if (s.calibration.stage === "point2" || s.calibration.confirmed) add("angle", t("hint.gestures.shift"), t("hint.controls.constrain45"));
+      add("cancel", t("hint.gestures.esc"), s.calibration.confirmed ? t("hint.controls.keepPreviousPoint") : s.calibration.stage === "point2" ? t("hint.controls.pickPoint1Again") : t("hint.controls.discardCalibration"));
     }
   } else if (s.offsetActive) {
-    action = "Enter a signed distance and choose Sharp or Rounded corners.";
-    add("apply", "Enter / Right-click", "Create offset outlines");
-    add("values", "Tab", "Edit distance");
-    add("cancel", "Esc", "Discard offset preview");
+    action = t("hint.actions.enterSignedDistanceChooseSharp");
+    add("apply", t("hint.gestures.enterRightClick"), t("hint.controls.createOffsetOutlines"));
+    add("values", t("hint.gestures.tab"), t("hint.controls.editDistance"));
+    add("cancel", t("hint.gestures.esc"), t("hint.controls.discardOffsetPreview"));
   } else if (s.transformTool) {
     action =
       s.transformTool === "mirror"
-        ? "Click an axis or straight edge to mirror the selection."
+        ? t("hint.actions.clickAxisStraightEdgeMirror")
         : s.transformTool === "corner"
-          ? "Drag a corner to round or chamfer it."
-          : `Drag to ${s.transformTool === "scale" ? "resize" : s.transformTool} the selection.`;
-    add("apply", "Enter / Right-click", "Apply");
-    if (s.transformTool !== "mirror") add("values", "Tab", "Edit values");
-    if (s.transformTool !== "corner") add("pivot", "V", "Place pivot");
+          ? t("hint.actions.dragCornerRoundChamfer")
+          : s.transformTool === "scale" ? t("hint.actions.dragResizeSelection") : s.transformTool === "rotate" ? t("hint.actions.dragRotateSelection") : t("hint.actions.dragMoveSelection");
+    add("apply", t("hint.gestures.enterRightClick"), t("hint.controls.apply"));
+    if (s.transformTool !== "mirror") add("values", t("hint.gestures.tab"), t("hint.controls.editValues"));
+    if (s.transformTool !== "corner") add("pivot", "V", t("hint.controls.placePivot"));
     if (
       s.transformTool !== "mirror" &&
       s.transformTool !== "rotate" &&
       s.transformTool !== "corner"
     )
-      add("axis", "X / Y", "Constrain axis");
+      add("axis", t("hint.gestures.xY"), t("hint.controls.constrainAxis"));
     if (s.transformTool === "corner")
       add(
         "corner-steps",
-        "Ctrl / Shift / Alt",
+        t("hint.gestures.ctrlShiftAlt"),
         s.units && s.units !== "mm"
-          ? "1 in / 1/4 in / all corners"
-          : "10 mm / 5 mm / all corners",
+          ? t("hint.controls.cornerStepsInch")
+          : t("hint.controls.cornerStepsMm"),
       );
     if (s.transformTool === "rotate") {
-      add("rotation", "Drag", "Rotate in 1° steps");
-      add("rotation-step", "Ctrl / Shift / Alt", "10° / 5° / free rotation");
+      add("rotation", t("hint.gestures.drag"), t("hint.controls.rotate1Steps"));
+      add("rotation-step", t("hint.gestures.ctrlShiftAlt"), t("hint.controls.rotationSteps"));
     } else if (s.transformTool === "move")
-      add("snap", "Alt", "Bypass snapping");
+      add("snap", t("hint.gestures.alt"), t("hint.controls.bypassObjectGridSnapping"));
   } else if (s.mode === "segment-select") {
     const count = s.segmentSelection?.length ?? 0;
     action = count
-      ? "Press G to move, E to rotate, S to resize or M to mirror."
-      : "Click a segment between crossings or corners.";
-    add("toggle", "Shift+click", "Add or remove segments");
-    add("add", "Shift+drag", "Add segments in a box");
-    add("crossing", "Ctrl+drag", "Select crossing segments");
-    add("all", "Ctrl/⌘+A", "Select all segments");
-    add("insert", "Alt+click edge", "Add anchor");
+      ? t("hint.actions.pressGMoveERotate")
+      : t("hint.actions.clickSegmentBetweenCrossingsCorners");
+    add("toggle", t("hint.gestures.shiftClick"), t("hint.controls.addRemoveSegments"));
+    add("add", t("hint.gestures.shiftDrag"), t("hint.controls.addSegmentsBox"));
+    add("crossing", t("hint.gestures.ctrlDrag"), t("hint.controls.selectCrossingSegments"));
+    add("all", t("hint.gestures.ctrlCmdA"), t("hint.controls.selectAllSegments"));
+    add("insert", t("hint.gestures.altClickEdge"), t("hint.controls.addAnchor"));
     if (count) {
-      add("move", "G", "Move (detaches)");
-      add("rotate", "E", "Rotate (detaches)");
-      add("scale", "S", "Resize (detaches)");
-      add("mirror", "M", "Mirror (detaches)");
-      add("delete", "Delete / Backspace", "Delete segments");
-      add("separate", "Ctrl/⌘+Shift+D", "Separate into objects");
-      add("duplicate", "Ctrl/⌘+D", "Duplicate");
-      add("measure", "Hold Ctrl", "Show segment lengths");
+      add("move", "G", t("hint.controls.moveDetaches"));
+      add("rotate", "E", t("hint.controls.rotateDetaches"));
+      add("scale", "S", t("hint.controls.resizeDetaches"));
+      add("mirror", "M", t("hint.controls.mirrorDetaches"));
+      add("delete", t("hint.gestures.deleteBackspace"), t("hint.controls.deleteSegments"));
+      add("separate", t("hint.gestures.ctrlCmdShiftD"), t("hint.controls.separateIntoObjects"));
+      add("duplicate", t("hint.gestures.ctrlCmdD"), t("hint.controls.duplicate"));
+      add("measure", t("hint.gestures.holdCtrl"), t("hint.controls.showSegmentLengths"));
     }
-    add("variants", "V / Shift+V", "Switch to object selection");
+    add("variants", t("hint.gestures.vShiftV"), t("hint.controls.switchObjectSelection"));
   } else if (s.mode === "select") {
-    if (s.selected.length) action = "Choose Move, Rotate or Resize.";
-    add("toggle", "Shift+click", "Add or remove objects from selection");
-    add("add", "Shift+drag", "Add to selection");
-    add("interior", "Ctrl+click", "Select interiors");
-    add("crossing", "Ctrl+drag", "Select crossing outlines");
-    add("insert", "Alt+click edge", "Add anchor");
+    if (s.selected.length) action = t("hint.actions.chooseMoveRotateResize");
+    add("toggle", t("hint.gestures.shiftClick"), t("hint.controls.addRemoveObjectsSelection"));
+    add("add", t("hint.gestures.shiftDrag"), t("hint.controls.addSelection"));
+    add("interior", t("hint.gestures.ctrlClick"), t("hint.controls.selectInteriors"));
+    add("crossing", t("hint.gestures.ctrlDrag"), t("hint.controls.selectCrossingOutlines"));
+    add("insert", t("hint.gestures.altClickEdge"), t("hint.controls.addAnchor"));
     if (s.selected.length) {
-      for (const [id, label, key] of transformShortcuts) add(id, key, label);
-      add("delete", "Delete / Backspace", "Delete selection");
-      add("duplicate", "Ctrl/⌘+D", "Duplicate");
-      add("measure", "Hold Ctrl", "Show edge measurements");
+      for (const [id, key] of transformShortcuts) add(id, key, toolName(id));
+      add("delete", t("hint.gestures.deleteBackspace"), t("hint.controls.deleteSelection"));
+      add("duplicate", t("hint.gestures.ctrlCmdD"), t("hint.controls.duplicate"));
+      add("measure", t("hint.gestures.holdCtrl"), t("hint.controls.showEdgeMeasurements"));
       if (s.measurementsVisible || s.measurementFields?.length)
-        add("values", "Tab", "Edit measurements");
+        add("values", t("hint.gestures.tab"), t("hint.controls.editMeasurements"));
       if (s.active?.length === 1) {
         const kind = s.active[0].kind;
         if (["polyline", "curve", "control-curve", "line"].includes(kind))
-          add("anchors", "Drag anchor", "Move anchor");
+          add("anchors", t("hint.gestures.dragAnchor"), t("hint.controls.moveAnchor"));
         if (kind === "control-curve") {
-          add("handles", "Drag handle", "Shape curve");
-          add("smooth", "Double-click anchor", "Toggle sharp / smooth");
+          add("handles", t("hint.gestures.dragHandle"), t("hint.controls.shapeCurve"));
+          add("smooth", t("hint.gestures.doubleClickAnchor"), t("hint.controls.toggleSharpSmooth"));
         }
-        if (kind === "text") add("text", "Double-click text", "Edit text");
+        if (kind === "text") add("text", t("hint.gestures.doubleClickText"), t("hint.controls.editText"));
       }
     }
   } else if (isIndicator(s.mode)) {
     action =
       n === 0
         ? s.mode === "crosshair"
-          ? "Click or drag from the center."
-          : "Click the first point or drag."
+          ? t("hint.actions.clickDragCenter")
+          : t("hint.actions.clickFirstPointDrag")
         : s.mode === "crosshair"
-          ? "Click to set arm radius and direction."
-          : "Click the second point to finish the indicator.";
-    add("snap", "Alt", "Bypass snapping");
-    if (s.mode !== "size-square") add("angle", "Shift", "Constrain to 45°");
+          ? t("hint.actions.clickSetArmRadiusDirection")
+          : t("hint.actions.clickSecondPointFinishIndicator");
+    add("snap", t("hint.gestures.alt"), t("hint.controls.bypassObjectGridSnapping"));
+    if (s.mode !== "size-square") add("angle", t("hint.gestures.shift"), t("hint.controls.constrain45"));
   } else if (s.mode === "measurement") {
-    add("sections", "Up / Down / Shift+wheel", "Add / remove equal sections");
-    if (!n) add("draw-drag", "Drag", "Set measurement endpoints");
-    if (n === 1) add("angle", "Shift", "Constrain to 45°");
+    add("sections", t("hint.gestures.upDownShiftScroll"), t("hint.controls.addRemoveEqualSections"));
+    if (!n) add("draw-drag", t("hint.gestures.drag"), t("hint.controls.setMeasurementEndpoints"));
+    if (n === 1) add("angle", t("hint.gestures.shift"), t("hint.controls.constrain45"));
     action =
       n === 0
-        ? "Click point A."
+        ? t("hint.actions.clickPointA")
         : n === 1
-          ? "Click point B."
-          : "Click to place the dimension line; Tab edits its offset.";
-  } else if (s.mode === "text") action = "Click to place text.";
+          ? t("hint.actions.clickPointB")
+          : t("hint.actions.clickPlaceDimensionLineTab");
+  } else if (s.mode === "text") action = t("hint.actions.clickPlaceText");
   else {
     const path = ["polyline", "curve", "control-curve"].includes(s.mode);
-    action = n ? "Click the next point." : "Click the first point.";
+    action = n ? t("hint.actions.clickNextPoint") : t("hint.actions.clickFirstPoint");
     if (s.mode === "control-curve")
-      action = "Click an anchor or drag for smooth handles.";
+      action = t("hint.actions.clickAnchorDragForSmooth");
     if (!path) {
       if (!n)
         action = [
@@ -551,39 +538,39 @@ function buildHint(
           "arc",
           "polygon",
         ].includes(s.mode)
-          ? "Click the center."
-          : "Click the first point.";
+          ? t("hint.actions.clickCenter")
+          : t("hint.actions.clickFirstPoint");
       else if (s.mode === "rectangle-center")
-        action = "Click to set width and height.";
+        action = t("hint.actions.clickSetWidthHeight");
       else if (["rectangle", "ellipse", "polygon-box"].includes(s.mode))
-        action = "Click the opposite corner.";
-      else if (s.mode === "polygon") action = "Click to set size and rotation.";
+        action = t("hint.actions.clickOppositeCorner");
+      else if (s.mode === "polygon") action = t("hint.actions.clickSetSizeRotation");
       else if (s.mode === "circle" || s.mode === "circle-two")
         action =
           s.mode === "circle"
-            ? "Click to set the radius."
-            : "Click the diameter end.";
+            ? t("hint.actions.clickSetRadius")
+            : t("hint.actions.clickDiameterEnd");
       else if (s.mode === "arc")
-        action = n === 1 ? "Click the arc start." : "Click to set the sweep.";
+        action = n === 1 ? t("hint.actions.clickArcStart") : t("hint.actions.clickSetSweep");
       else if (["rectangle-three", "ellipse-center"].includes(s.mode))
         action =
           n === 1
-            ? "Click to set direction and width."
-            : "Click to set height.";
+            ? t("hint.actions.clickSetDirectionWidth")
+            : t("hint.actions.clickSetHeight");
       else
-        action = n === 1 ? "Click the second point." : "Click the third point.";
+        action = n === 1 ? t("hint.actions.clickSecondPoint") : t("hint.actions.clickThirdPoint");
       if (s.mode === "arc-three")
         action = [
-          "Click the arc start.",
-          "Click the arc end.",
-          "Click to shape the arc.",
+          t("hint.actions.clickArcStart"),
+          t("hint.actions.clickArcEnd"),
+          t("hint.actions.clickShapeArc"),
         ][Math.min(n, 2)];
     }
     if (!n && (pointCount(s.mode) === 2 || s.mode === "polyline"))
-      add("draw-drag", "Drag", "Draw in one gesture");
+      add("draw-drag", t("hint.gestures.drag"), t("hint.controls.drawOneGesture"));
     if (path && n) {
-      add("finish", "Enter / Right-click", "Finish path");
-      if (n >= 3) add("close", "Double-click", "Close path");
+      add("finish", t("hint.gestures.enterRightClick"), t("hint.controls.finishPath"));
+      if (n >= 3) add("close", t("hint.gestures.doubleClick"), t("hint.controls.closePath"));
     }
     if (
       n &&
@@ -598,33 +585,33 @@ function buildHint(
       ].includes(s.mode) ||
         (n === 1 && ["ellipse-center", "arc-three"].includes(s.mode)))
     )
-      add("angle", "Shift", "Constrain to 45°");
+      add("angle", t("hint.gestures.shift"), t("hint.controls.constrain45"));
     if (
       n === 1 &&
       ["rectangle", "rectangle-center", "ellipse", "polygon-box"].includes(
         s.mode,
       )
     )
-      add("square", "Shift", "Equal width and height");
-    if (n) add("back", "Backspace", "Remove last anchor");
-    if (s.measurementFields?.length) add("values", "Tab", "Edit dimensions");
+      add("square", t("hint.gestures.shift"), t("hint.controls.equalWidthHeight"));
+    if (n) add("back", t("hint.gestures.backspace"), t("hint.controls.removeLastAnchor"));
+    if (s.measurementFields?.length) add("values", t("hint.gestures.tab"), t("hint.controls.editDimensions"));
     if (s.mode.startsWith("polygon"))
       add(
         "sides",
-        "↑/↓ / Shift+wheel",
-        `Change sides (${s.polygonSides ?? 3})`,
+        t("hint.gestures.arrowsShiftScroll"),
+        t("hint.controls.changeSides", { n: s.polygonSides ?? 3 }),
       );
-    add("snap", "Alt", "Bypass snapping");
+    add("snap", t("hint.gestures.alt"), t("hint.controls.bypassObjectGridSnapping"));
     const group = Object.entries(groupKeys).find(([, group]) =>
       (variants[group] as readonly string[]).includes(s.mode),
     );
     if (group) {
       add(
         "variants",
-        `${group[0].toUpperCase()} / Shift+${group[0].toUpperCase()}`,
-        "Next / previous variant",
+        t("hint.gestures.variantKeys", { key: group[0].toUpperCase() }),
+        t("hint.controls.nextPreviousVariant"),
       );
-      add("menu", "Right-click / hold tool", "Open variants");
+      add("menu", t("hint.gestures.rightClickHoldTool"), t("hint.controls.openVariants"));
     }
   }
   if (
@@ -632,6 +619,6 @@ function buildHint(
     !controls.some((row) => row.id === "cancel") &&
     (s.mode !== "select" || s.transformTool)
   )
-    add("cancel", "Esc", "Cancel");
+    add("cancel", t("hint.gestures.esc"), t("hint.controls.cancel"));
   return { action, controls };
 }

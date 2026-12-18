@@ -24,7 +24,7 @@ const position = computed(() => {
     >
       <img v-if="state.image" :src="state.image" alt="" />
       {{ state.label }}
-      <span v-if="state.count > 1">{{ state.count }} items</span>
+      <span v-if="state.count > 1">{{ $t("objects.dragCount", { n: state.count }, state.count) }}</span>
     </div></Teleport
   >
 </template>

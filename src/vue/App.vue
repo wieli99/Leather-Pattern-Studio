@@ -13,6 +13,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import ToolRail from "./ToolRail.vue";
 import RailButton from "./RailButton.vue";
 import { computed } from "vue";
+import { t } from "../i18n";
 import PrintWorkspace from "./PrintWorkspace.vue";
 import brandIcon from "../assets/leather-studio-icon.svg?no-inline";
 import { editorHint } from "../editor/hint";
@@ -206,7 +207,7 @@ onMounted(async () => {
   await invoke("desktop_ready");
   desktopBridgeReady.value = true;
   await nextTick();
-  document.querySelector<HTMLCanvasElement>('[aria-label="Pattern drawing canvas"]')?.focus();
+  document.querySelector<HTMLCanvasElement>("[data-model-canvas]")?.focus();
 });
 onMounted(() => {
   const key = (event: KeyboardEvent) =>
@@ -265,7 +266,7 @@ onMounted(() => {
       });
     })
     .catch(() =>
-      editor.fail(Error("Offline caching unavailable in this browser")),
+      editor.fail(Error(t("app.offlineUnavailable"))),
     );
 });
 </script>
@@ -284,8 +285,8 @@ onMounted(() => {
         <input
           v-model="draftName"
           class="filename-input"
-          aria-label="Project filename"
-          title="Rename project"
+          :aria-label="$t('app.projectFilename')"
+          :title="$t('app.renameProject')"
           :disabled="!e.ready"
           :size="Math.max(12, draftName.length)"
           spellcheck="false"
@@ -304,7 +305,7 @@ onMounted(() => {
     </header>
     <div v-if="isTauri() && desktopUpdates.url.value" class="notice" role="status">
       <span>{{ desktopUpdates.message.value }}</span>
-      <button @click="openExternal(desktopUpdates.url.value)">Open GitHub release</button>
+      <button @click="openExternal(desktopUpdates.url.value)">{{ $t("app.openGitHubRelease") }}</button>
     </div>
     <PrintWorkspace
       ref="printWorkspace"
@@ -314,18 +315,18 @@ onMounted(() => {
       @active="printActive = $event"
     />
     <section v-show="!printActive" class="workspace">
-      <ToolRail v-if="left" aria-label="Drawing tools">
+      <ToolRail v-if="left" :aria-label="$t('app.drawingTools')">
         <template v-for="tool in tools" :key="tool.id">
           <div
             v-if="tool.id === 'text'"
             class="rail-divider"
             role="separator"
-            aria-label="Stitching tools"
+            :aria-label="$t('app.stitchingTools')"
           />
-          <RailButton v-if="tool.id === 'text'" shortcut="I" title="Stitch line (I)" aria-label="Stitch line" aria-keyshortcuts="i" :aria-pressed="e.stitchMode" :disabled="!e.ready || !e.canStitch" @click="editor.activateStitch()">
+          <RailButton v-if="tool.id === 'text'" shortcut="I" :title="$t('app.stitchLineTitle')" :aria-label="$t('app.stitchLine')" aria-keyshortcuts="i" :aria-pressed="e.stitchMode" :disabled="!e.ready || !e.canStitch" @click="editor.activateStitch()">
             <span class="tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path :d="stitchLineIcon" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
           </RailButton>
-          <div v-if="tool.id === 'text'" class="rail-divider" role="separator" aria-label="Text and indicator tools" />
+          <div v-if="tool.id === 'text'" class="rail-divider" role="separator" :aria-label="$t('app.textAndIndicatorTools')" />
           <ToolButton :tool="tool" />
         </template>
         <ImageImport v-model:review-open="importReviewOpen" />
@@ -344,15 +345,15 @@ onMounted(() => {
         <Viewport />
         <div v-if="!e.ready" class="loading">{{ e.message }}</div>
       </div>
-      <aside v-if="panel" aria-label="Model objects and properties">
-        <section class="sidebar-section" aria-label="Model objects">
+      <aside v-if="panel" :aria-label="$t('app.sidebar')">
+        <section class="sidebar-section" :aria-label="$t('app.modelObjects')">
           <ObjectPanel />
         </section>
-        <PanelSection v-if="e.active.length" class="sidebar-section" section-key="properties" title="Properties">
-          <p class="selection-summary">{{ e.active.length === 1 ? e.active[0].kind.replaceAll("-", " ") : `${e.active.length} objects selected` }}</p>
+        <PanelSection v-if="e.active.length" class="sidebar-section" section-key="properties" :title="$t('app.properties')">
+          <p class="selection-summary">{{ e.active.length === 1 ? $t(`kinds.${e.active[0].kind}`) : $t("app.objectsSelected", { n: e.active.length }) }}</p>
           <Inspector />
         </PanelSection>
-        <PanelSection class="inspector-hint" section-key="help" title="Tool help">
+        <PanelSection class="inspector-hint" section-key="help" :title="$t('app.toolHelp')">
           <p>{{ hint.action }}</p>
           <dl>
             <template v-for="control in hint.controls" :key="control.id"
@@ -365,37 +366,36 @@ onMounted(() => {
     </section>
     <div v-if="e.diskChange" class="notice disk-change" role="status">
       <span v-if="e.diskChange === 'missing'">
-        {{ e.name }} is no longer on disk. It may have been moved or deleted, for example by a sync service. Saving asks
-        what to do.
+        {{ $t("app.fileMissing", { name: e.name }) }}
       </span>
-      <span v-else-if="e.dirty">{{ e.name }} changed on disk. Saving asks which version to keep.</span>
-      <span v-else>{{ e.name }} was updated on disk.</span>
-      <button v-if="e.diskChange === 'changed'" :disabled="e.fileBusy" @click="editor.reloadFromDisk()">Reload</button>
+      <span v-else-if="e.dirty">{{ $t("app.fileChangedDirty", { name: e.name }) }}</span>
+      <span v-else>{{ $t("app.fileChanged", { name: e.name }) }}</span>
+      <button v-if="e.diskChange === 'changed'" :disabled="e.fileBusy" @click="editor.reloadFromDisk()">{{ $t("common.reload") }}</button>
     </div>
     <SaveConflictDialog v-if="isTauri()" />
     <div v-if="e.restore" class="notice" role="status">
       <span>
-        Recover a project from {{ new Date(e.restore.time).toLocaleString() }}?
+        {{ $t("app.recoverProject", { time: new Date(e.restore.time).toLocaleString() }) }}
       </span>
-      <button @click="editor.restoreProject()">Restore</button>
+      <button @click="editor.restoreProject()">{{ $t("app.restore") }}</button>
       <button
         @click="
           editor.restore = undefined;
           editor.notify();
         "
       >
-        Dismiss
+        {{ $t("app.dismiss") }}
       </button>
     </div>
     <div v-if="update" class="notice">
-      <span>An update is ready. Save your project before reloading.</span>
-      <button @click="reload">Reload</button>
+      <span>{{ $t("app.updateReady") }}</span>
+      <button @click="reload">{{ $t("common.reload") }}</button>
     </div>
     <AppFooter v-if="bottom && !printActive" :print-active="false" canvas=".workspace > .viewport">
       <StatusBar />
       <span v-if="e.measurementObjectsHidden" class="measurements-hidden-notice" role="status">
-        Measurements hidden
-        <button type="button" title="Show all measurements (Shift+M on the canvas toggles them)" aria-keyshortcuts="Shift+M" @click="editor.toggleMeasurementObjects()">Show (Shift+M)</button>
+        {{ $t("app.measurementsHidden") }}
+        <button type="button" :title="$t('app.showMeasurementsTitle')" aria-keyshortcuts="Shift+M" @click="editor.toggleMeasurementObjects()">{{ $t("app.showMeasurements") }}</button>
       </span>
       <div class="center-settings">
         <SnapToggles v-model:grid="gridSnap" v-model:objects="objectSnap" />
