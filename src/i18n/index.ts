@@ -11,6 +11,7 @@
  */
 import { createI18n } from "vue-i18n";
 import en from "./en";
+import de from "./de";
 import { ModelError, type ModelMessage } from "../model/message";
 
 export type MessageSchema = typeof en;
@@ -19,11 +20,11 @@ declare module "vue-i18n" {
   export interface DefineLocaleMessage extends MessageSchema {}
 }
 
-export const i18n = createI18n<[MessageSchema], "en", false>({
+export const i18n = createI18n<[MessageSchema], "en" | "de", false>({
   legacy: false,
   locale: "en",
   fallbackLocale: "en",
-  messages: { en },
+  messages: { en, de },
 });
 
 export const t = i18n.global.t;

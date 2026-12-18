@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import en from "./en";
+import de from "./de";
 import { context, glossary, sectionContext } from "./context";
 import { i18n, t } from ".";
 
@@ -65,6 +66,39 @@ test("notes refer to existing messages and sections", () => {
   expect(Object.keys(context).filter((key) => !keys.has(key))).toEqual([]);
   expect(Object.keys(sectionContext).filter((key) => !sectionKeys.has(key))).toEqual([]);
   expect(Object.values({ ...context, ...sectionContext, ...glossary }).every((note) => note.trim().length > 0)).toBe(true);
+});
+
+const plurals = (message: string) => message.split(" | ").length;
+const catalogues = { de };
+
+test("translations keep every key, placeholder and plural form", () => {
+  for (const [locale, catalogue] of Object.entries(catalogues)) {
+    const translated = new Map(messages(catalogue as Tree));
+    expect([...translated.keys()], locale).toEqual(all.map(([key]) => key));
+    for (const [key, message] of all) {
+      const text = translated.get(key)!;
+      expect(placeholders(text).sort(), `${locale} ${key}`).toEqual(placeholders(message).sort());
+      expect(plurals(text), `${locale} ${key}`).toBe(plurals(message));
+    }
+  }
+});
+
+test("translated messages compile and fill each placeholder", () => {
+  for (const locale of Object.keys(catalogues) as (keyof typeof catalogues)[]) {
+    i18n.global.locale.value = locale;
+    try {
+      for (const [key, message] of all) {
+        const values = Object.fromEntries(placeholders(message).map((name) => [name, `«${name}»`]));
+        for (const n of plural(message) ? [1, 2] : [undefined]) {
+          const text = render(key, values, n);
+          expect(text, `${locale} ${key}`).not.toBe(key);
+          if (n === undefined) for (const name of placeholders(message)) expect(text, `${locale} ${key} fills {${name}}`).toContain(`«${name}»`);
+        }
+      }
+    } finally {
+      i18n.global.locale.value = "en";
+    }
+  }
 });
 
 test("tests run in English", () => {

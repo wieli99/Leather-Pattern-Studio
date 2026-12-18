@@ -59,6 +59,7 @@ const menuActions = computed(() => actions.value.filter((action) => action.id !=
     <ReleaseNotes ref="releaseNotes" headless announce />
     <ProjectBrowser v-if="isTauri()" ref="projectBrowser" />
     <a
+      class="help-link"
       href="/manual/index.html"
       target="_blank"
       rel="noopener"

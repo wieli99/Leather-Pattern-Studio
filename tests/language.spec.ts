@@ -7,14 +7,34 @@ test("the interface language is chosen in Settings and remembered", async ({ pag
   await page.getByText("Settings", { exact: true }).click();
   const language = page.getByLabel("Language", { exact: true });
   await expect(language).toHaveValue("auto");
-  await expect(language.locator("option")).toHaveText(["System (English)", "English"]);
+  await expect(language.locator("option")).toHaveText(["System (English)", "English", "Deutsch"]);
   await language.selectOption("en");
   expect(await page.evaluate(() => localStorage.getItem("leather-language"))).toBe("en");
   await page.reload();
   await expect(page.getByRole("button", { name: "Rectangle (R)", exact: true })).toBeEnabled();
   await page.getByText("Settings", { exact: true }).click();
   await expect(page.getByLabel("Language", { exact: true })).toHaveValue("en");
-  await page.getByLabel("Language", { exact: true }).selectOption("auto");
+  await page.getByLabel("Language", { exact: true }).selectOption("de");
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  await expect(page.getByRole("button", { name: "Neu", exact: true })).toBeVisible();
+  // Styles must not depend on interface text.
+  await expect(page.getByRole("link", { name: "Hilfe", exact: true })).toHaveCSS("text-decoration-line", "none");
+  await expect(page.getByLabel("Sprache", { exact: true })).toHaveValue("de");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Öffnen", exact: true })).toBeVisible();
+  await page.getByText("Einstellungen", { exact: true }).click();
+  await page.getByLabel("Sprache", { exact: true }).selectOption("auto");
   expect(await page.evaluate(() => localStorage.getItem("leather-language"))).toBeNull();
+  await expect(page.getByRole("button", { name: "New", exact: true })).toBeVisible();
   await expect(page).toHaveTitle(/Leather Pattern Studio/);
+});
+
+test("the system language picks German when the browser prefers it", async ({ browser }) => {
+  const context = await browser.newContext({ locale: "de-AT" });
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  await page.getByText("Einstellungen", { exact: true }).click();
+  await expect(page.getByLabel("Sprache", { exact: true }).locator("option").first()).toHaveText("System (Deutsch)");
+  await context.close();
 });

@@ -9,7 +9,10 @@ import { i18n, t } from "./index";
  * Supported languages, each named in its own language so people can find theirs. Each needs a
  * catalogue registered in `index.ts`.
  */
-export const languages = [{ code: "en", name: "English" }] as const;
+export const languages = [
+  { code: "en", name: "English" },
+  { code: "de", name: "Deutsch" },
+] as const;
 export type Language = (typeof languages)[number]["code"];
 export type LanguagePreference = Language | "auto";
 
