@@ -60,7 +60,17 @@ async function snapshot(page: Page) {
       }),
   );
 }
+/**
+ * Rows slide to their new place after the tree changes (`.reorder-move`). Raw mouse input must
+ * wait for them to stop: a position read mid-slide points at whichever row arrives there next.
+ */
+async function listSettled(page: Page) {
+  await page.waitForFunction(
+    () => !document.querySelector(".object-tree-list")?.getAnimations({ subtree: true }).length,
+  );
+}
 async function drag(page: Page, from: string, to: string, fraction = 0.5) {
+  await listSettled(page);
   const source = page
     .locator(`[data-tree-id="${from}"]`)
     .locator(".object-select,.group-select")
@@ -193,6 +203,7 @@ test("expanded empty groups accept drops and Escape cancels a drag", async ({
     .poll(async () => (await snapshot(page))?.document.objectTree?.[0]?.name)
     .toBe("Empty");
   const id = (await snapshot(page)).document.objectTree[0].id;
+  await listSettled(page);
   const source = (await page
     .getByRole("button", { name: "C", exact: true })
     .boundingBox())!;
@@ -212,6 +223,7 @@ test("expanded empty groups accept drops and Escape cancels a drag", async ({
     "padding-left",
     "16px",
   );
+  await listSettled(page);
   const b = (await page
     .getByRole("button", { name: "B", exact: true })
     .boundingBox())!;
@@ -353,6 +365,8 @@ test("drag out remains reachable when all objects are grouped and the list scrol
     "padding-left",
     "16px",
   );
+  // Scroll only once the row has stopped: scrolling to a sliding row can leave it out of view.
+  await listSettled(page);
   await first.scrollIntoViewIfNeeded();
   const again = (await first.boundingBox())!;
   const row = (await page.locator('[data-tree-id="s0"]').boundingBox())!;
