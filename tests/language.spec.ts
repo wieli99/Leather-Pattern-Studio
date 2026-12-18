@@ -7,7 +7,7 @@ test("the interface language is chosen in Settings and remembered", async ({ pag
   await page.getByText("Settings", { exact: true }).click();
   const language = page.getByLabel("Language", { exact: true });
   await expect(language).toHaveValue("auto");
-  await expect(language.locator("option")).toHaveText(["System (English)", "English", "Deutsch", "Français"]);
+  await expect(language.locator("option")).toHaveText(["System (English)", "English", "Deutsch", "Français", "Español"]);
   await language.selectOption("en");
   expect(await page.evaluate(() => localStorage.getItem("leather-language"))).toBe("en");
   await page.reload();
@@ -49,5 +49,17 @@ test("the system language picks French when the browser prefers it", async ({ br
   await expect(page.getByLabel("Nom du fichier du projet", { exact: true })).toHaveValue("Sans titre");
   await page.getByText("Paramètres", { exact: true }).click();
   await expect(page.getByLabel("Langue", { exact: true }).locator("option").first()).toHaveText("Système (Français)");
+  await context.close();
+});
+
+test("the system language picks Spanish when the browser prefers it", async ({ browser }) => {
+  const context = await browser.newContext({ locale: "es-MX" });
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("lang", "es");
+  await expect(page.getByRole("button", { name: "Abrir", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Nombre de archivo del proyecto", { exact: true })).toHaveValue("Sin título");
+  await page.getByText("Ajustes", { exact: true }).click();
+  await expect(page.getByLabel("Idioma", { exact: true }).locator("option").first()).toHaveText("Sistema (Español)");
   await context.close();
 });

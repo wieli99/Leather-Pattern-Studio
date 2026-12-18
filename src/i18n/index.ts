@@ -13,6 +13,7 @@ import { createI18n } from "vue-i18n";
 import en from "./en";
 import de from "./de";
 import fr from "./fr";
+import es from "./es";
 import { ModelError, type ModelMessage } from "../model/message";
 
 export type MessageSchema = typeof en;
@@ -24,11 +25,11 @@ declare module "vue-i18n" {
 /** French uses the singular for 0 and 1 ("0 trou", "1 trou", "2 trous"). */
 const frenchPlural = (choice: number, choicesLength: number) => Math.min(Math.abs(choice) < 2 ? 0 : 1, choicesLength - 1);
 
-export const i18n = createI18n<[MessageSchema], "en" | "de" | "fr", false>({
+export const i18n = createI18n<[MessageSchema], "en" | "de" | "fr" | "es", false>({
   legacy: false,
   locale: "en",
   fallbackLocale: "en",
-  messages: { en, de, fr },
+  messages: { en, de, fr, es },
   pluralRules: { fr: frenchPlural },
 });
 
