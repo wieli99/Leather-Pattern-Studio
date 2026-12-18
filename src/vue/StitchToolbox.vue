@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import ToolField from "./ToolField.vue";
+import { t, errorText } from "../i18n";
+import { stitchToolLabel, stitchToolHint } from "../editor/stitchTools";
 import LengthInput from "./LengthInput.vue";
 import StitchPresetManager from "./StitchPresetManager.vue";
 import StitchTransfers from "./StitchTransfers.vue";
@@ -76,7 +78,8 @@ function cancelDraft() {
 }
 function edgeLabel(key: string) {
   const parts = key.split(":");
-  return `${parts.at(-2) === "corner" ? "Rounded corner" : "Edge"} ${Number(parts.at(-1)) + 1}`;
+  const n = Number(parts.at(-1)) + 1;
+  return parts.at(-2) === "corner" ? t("stitch.edges.corner", { n }) : t("stitch.edges.edge", { n });
 }
 const invalidFields = new Set<keyof StitchSettings>();
 watch(() => e.value.stitchMode, () => invalidFields.clear());
@@ -86,7 +89,7 @@ function numberValue(key: keyof StitchSettings, value: number) {
   else invalidFields.add(key);
   editor.setStitchSettings({ ...settings.value, [key]: value });
   if (invalidFields.size) {
-    editor.stitch.error = "Enter valid stitch dimensions before applying.";
+    editor.stitch.error = t("stitch.invalidDimensions");
     editor.notify();
   }
 }
@@ -101,7 +104,7 @@ function update(key: keyof StitchSettings, event: Event) {
   }
   editor.setStitchSettings({ ...settings.value, [key]: raw });
   if (invalidFields.size) {
-    editor.stitch.error = "Enter valid stitch dimensions before applying.";
+    editor.stitch.error = t("stitch.invalidDimensions");
     editor.notify();
   }
 }
@@ -111,18 +114,18 @@ const warnings = computed(() =>
       const shape=e.value.document.shapes.find(s => s.id === g.shapeId)!;
       const geometry=editor.stitchGeometry(shape,g);
       const hits=stitchEdgeContacts(e.value.document,shape,g).size;
-      return hits ? [{ id:g.id, key:g.id, name:g.edges.map(edgeLabel).join(", ") || "Detached holes", message:`${hits} hole(s) touch or cross the material edge. Adjust the run or geometry.` }] : [];
+      return hits ? [{ id:g.id, key:g.id, name:g.edges.map(edgeLabel).join(", ") || t("stitch.detachedHoles"), message:t("stitch.edgeContact", { n: hits }, hits) }] : [];
     } catch (error) {
       return [
         {
           id: g.id,
           key: g.id,
           name: g.edges.map(edgeLabel).join(", "),
-          message: String(error),
+          message: errorText(error),
         },
       ];
     }
-  }), ...receivingWarnings(e.value.document).map(warning=>({ id:warning.masterId,key:warning.id,name:e.value.document.shapes.find(s=>s.id===warning.targetId)?.name ?? "Receiving piece",message:warning.message }))],
+  }), ...receivingWarnings(e.value.document).map(warning=>({ id:warning.masterId,key:warning.id,name:e.value.document.shapes.find(s=>s.id===warning.targetId)?.name ?? t("stitch.receivingPiece"),message:errorText(warning.error) }))],
 );
 </script>
 <template>
@@ -131,116 +134,115 @@ const warnings = computed(() =>
     v-if="e.stitchMode && e.stitch.tool"
     :key="`${e.stitch.tool}:${selected?.id ?? 'defaults'}`"
     class="stitch-options"
-    :heading="e.stitchToolInfo?.label ?? ''"
+    :heading="e.stitchToolInfo ? stitchToolLabel(e.stitchToolInfo.id) : ''"
     :apply-disabled="!e.canApplyStitchTool"
     :apply="applyDraft"
     :cancel="cancelDraft"
-    aria-label="Stitch line settings"
+    :aria-label="$t('stitch.settings')"
     data-hint-edit="stitch"
   >
     <div v-if="e.stitch.transferPlacement" class="transfer-guide">
-      <strong>{{ e.stitch.transferPlacement.phase==='placed' ? 'Review transferred stitching' : 'Place transferred stitching' }}</strong>
-      <small>{{ e.stitch.transferPlacement.phase==='placed' ? 'Review the placement, then Apply to confirm. You can reposition it before applying.' : 'Move the master preview over receiving pieces and place it before applying.' }}</small>
-      <p>{{ e.stitch.transferPlacement.angle.toFixed(1) }}° · {{ e.stitchTransferPreview.results.length }} selected-line transfers ready</p>
-      <small v-if="!e.stitchTransferPreview.transfers.length">No eligible receiving piece here. Reposition the preview over an unlocked closed piece.</small>
-      <small v-for="result in e.stitchTransferPreview.results" :key="result.group.id">{{ editor.displayName(result.target.name) }}: {{ result.included }} holes, {{ result.excluded }} outside, {{ result.edgeHits.length }} edge contacts</small>
-      <small v-for="reason in e.stitchTransferPreview.skipped" :key="reason">Skipped: {{ reason }}</small>
+      <strong>{{ e.stitch.transferPlacement.phase==='placed' ? $t('stitch.transfer.reviewHeading') : $t('stitch.transfer.placeHeading') }}</strong>
+      <small>{{ e.stitch.transferPlacement.phase==='placed' ? $t('stitch.transfer.reviewHelp') : $t('stitch.transfer.placeHelp') }}</small>
+      <p>{{ $t("stitch.transfer.ready", { angle: e.stitch.transferPlacement.angle.toFixed(1), n: e.stitchTransferPreview.results.length }, e.stitchTransferPreview.results.length) }}</p>
+      <small v-if="!e.stitchTransferPreview.transfers.length">{{ $t("stitch.transfer.noTarget") }}</small>
+      <small v-for="result in e.stitchTransferPreview.results" :key="result.group.id">{{ $t("stitch.transfer.result", { name: editor.displayName(result.target.name), included: result.included, excluded: result.excluded, contacts: result.edgeHits.length }) }}</small>
+      <small v-for="reason in e.stitchTransferPreview.skipped" :key="reason">{{ $t("stitch.transfer.skippedLine", { reason }) }}</small>
 
     </div>
     <div v-else-if="['link','unlink','merge','split','delete'].includes(e.stitch.tool!)" class="operation-settings">
-      <small>{{ e.stitchToolInfo?.hint }}</small>
-      <p>{{ e.stitch.operationSelection.length }} line(s) selected. Select the lines to include in this operation.</p>
-      <p v-for="line in operationLines" :key="line.id">{{ line.name }} · {{ line.holes ?? 'Invalid geometry' }}{{ line.holes===null ? '' : ' holes' }} · {{ line.edges }}</p>
+      <small>{{ e.stitchToolInfo ? stitchToolHint(e.stitchToolInfo.id) : "" }}</small>
+      <p>{{ $t("stitch.operation.selected", { n: e.stitch.operationSelection.length }, e.stitch.operationSelection.length) }}</p>
+      <p v-for="line in operationLines" :key="line.id">{{ $t("stitch.operation.line", { name: line.name, holes: line.holes === null ? $t("stitch.operation.invalid") : $t("stitch.holeCount", { n: line.holes }, line.holes), edges: line.edges }) }}</p>
       <template v-if="e.stitch.tool==='split'">
-        <ToolField label="Method"><select aria-label="Stitch split method" :value="e.stitchSplitMethod" :disabled="e.stitchToolPending" @change="editor.stitchSplitMethod=($event.target as HTMLSelectElement).value as 'all'|'junction'; editor.previewStitchOperation()"><option value="all">All edges</option><option value="junction">At junction</option></select></ToolField>
-        <ToolField v-if="e.stitchSplitMethod==='junction'" label="Split location"><select aria-label="Stitch split junction" :value="e.stitchSplitJunction" :disabled="e.stitchToolPending" @change="editor.stitchSplitJunction=Number(($event.target as HTMLSelectElement).value); editor.previewStitchOperation()"><option v-for="(edge,index) in e.stitchOperationGroups[0]?.edges ?? []" :key="edge" :value="index" :disabled="index===0 && !e.stitchOperationGroups[0]?.closed">Before {{ edgeLabel(edge) }}</option></select></ToolField>
+        <ToolField :label="$t('stitch.split.method')"><select :aria-label="$t('stitch.split.methodLabel')" :value="e.stitchSplitMethod" :disabled="e.stitchToolPending" @change="editor.stitchSplitMethod=($event.target as HTMLSelectElement).value as 'all'|'junction'; editor.previewStitchOperation()"><option value="all">{{ $t("stitch.split.all") }}</option><option value="junction">{{ $t("stitch.split.junction") }}</option></select></ToolField>
+        <ToolField v-if="e.stitchSplitMethod==='junction'" :label="$t('stitch.split.location')"><select :aria-label="$t('stitch.split.locationLabel')" :value="e.stitchSplitJunction" :disabled="e.stitchToolPending" @change="editor.stitchSplitJunction=Number(($event.target as HTMLSelectElement).value); editor.previewStitchOperation()"><option v-for="(edge,index) in e.stitchOperationGroups[0]?.edges ?? []" :key="edge" :value="index" :disabled="index===0 && !e.stitchOperationGroups[0]?.closed">{{ $t("stitch.split.before", { edge: edgeLabel(edge) }) }}</option></select></ToolField>
       </template>
-      <small v-if="e.stitch.tool==='delete'">Selected stitching and its live transfers will be removed. {{ dependentTransfers }} dependent transfer(s). The material outlines stay unchanged.</small>
-      <small v-else-if="e.stitch.tool==='link'">The preview checks equal hole counts; it does not move holes.</small>
-      <small v-else-if="e.stitch.tool==='merge'">The first selected line supplies the merged settings.</small>
+      <small v-if="e.stitch.tool==='delete'">{{ $t("stitch.operation.deleteHelp", { n: dependentTransfers }, dependentTransfers) }}</small>
+      <small v-else-if="e.stitch.tool==='link'">{{ $t("stitch.operation.linkHelp") }}</small>
+      <small v-else-if="e.stitch.tool==='merge'">{{ $t("stitch.operation.mergeHelp") }}</small>
     </div>
     <StitchHolePanel v-else-if="e.stitch.editingHoles" />
     <div v-else-if="e.selectedTransfer">
-      <p>Linked transferred stitching. Edit its source or detach it for independent editing.</p>
-      <button type="button" @click="editor.stitchSelected=[e.selectedTransfer!.masterId]; editor.notify()">Edit source</button>
+      <p>{{ $t("stitch.transfer.linkedHelp") }}</p>
+      <button type="button" @click="editor.stitchSelected=[e.selectedTransfer!.masterId]; editor.notify()">{{ $t("stitch.transfer.editSource") }}</button>
       <StitchTransfers />
     </div>
     <template v-else>
-    <small v-if="selected?.holes">Custom initial placement. Changing spacing or path geometry recalculates the holes.</small>
-    <small v-else>{{ selected ? 'Edit the selected run, or click another line.' : 'Hover an edge and click to place stitching.' }}</small>
+    <small v-if="selected?.holes">{{ $t("stitch.customPlacement") }}</small>
+    <small v-else>{{ selected ? $t("stitch.editSelected") : $t("stitch.hoverEdge") }}</small>
     <StitchPresetManager v-if="e.stitch.tool==='line' || e.stitch.tool==='convert'" :settings="settings" />
     <template v-if="e.stitch.tool!=='continue'">
-    <ToolField label="Style">
+    <ToolField :label="$t('stitch.style')">
       <select
         :disabled="e.busy"
-        aria-label="Stitch style"
+        :aria-label="$t('stitch.styleLabel')"
         :value="settings.style"
         @change="update('style', $event)"
       >
-        <option value="french">French</option>
-        <option value="japanese">Japanese</option>
-        <option value="round">Round</option>
-        <option value="flat">Flat</option>
+        <option value="french">{{ $t("stitch.styles.french") }}</option>
+        <option value="japanese">{{ $t("stitch.styles.japanese") }}</option>
+        <option value="round">{{ $t("stitch.styles.round") }}</option>
+        <option value="flat">{{ $t("stitch.styles.flat") }}</option>
       </select></ToolField>
-    <ToolField v-if="settings.style === 'round' || settings.style === 'flat'" :label="settings.style === 'round' ? `Diameter (${e.unitSymbol})` : `Length (${e.unitSymbol})`">
-      <LengthInput :value="settings.style === 'round' ? (settings.roundDiameter ?? .8) : (settings.flatLength ?? 1.4)" :min=".1" :max="5" :aria-label="settings.style === 'round' ? 'Stitch diameter' : 'Stitch length'" @invalid="numberValue(settings.style === 'round' ? 'roundDiameter' : 'flatLength', NaN)" @commit="numberValue(settings.style === 'round' ? 'roundDiameter' : 'flatLength', $event)" />
+    <ToolField v-if="settings.style === 'round' || settings.style === 'flat'" :label="settings.style === 'round' ? $t('stitch.diameter', { unit: e.unitSymbol }) : $t('stitch.length', { unit: e.unitSymbol })">
+      <LengthInput :value="settings.style === 'round' ? (settings.roundDiameter ?? .8) : (settings.flatLength ?? 1.4)" :min=".1" :max="5" :aria-label="settings.style === 'round' ? $t('stitch.diameterLabel') : $t('stitch.lengthLabel')" @invalid="numberValue(settings.style === 'round' ? 'roundDiameter' : 'flatLength', NaN)" @commit="numberValue(settings.style === 'round' ? 'roundDiameter' : 'flatLength', $event)" />
     </ToolField>
-    <ToolField label="Reverse iron"><input type="checkbox" :checked="settings.reversed" @change="editor.setStitchSettings({ ...settings, reversed: !settings.reversed })" /></ToolField>
+    <ToolField :label="$t('stitch.reverseIron')"><input type="checkbox" :checked="settings.reversed" @change="editor.setStitchSettings({ ...settings, reversed: !settings.reversed })" /></ToolField>
     </template>
-    <ToolField :label="`Spacing (${e.unitSymbol})`">
+    <ToolField :label="$t('stitch.spacing', { unit: e.unitSymbol })">
       <span class="tool-field-control"
-        > <LengthInput fixed aria-label="Stitch spacing" :disabled="e.busy" :value="settings.spacing" :min=".01" @invalid="numberValue('spacing', NaN)" @commit="numberValue('spacing', $event)" /><StitchPresets
-          label="Spacing"
+        > <LengthInput fixed :aria-label="$t('stitch.spacingLabel')" :disabled="e.busy" :value="settings.spacing" :min=".01" @invalid="numberValue('spacing', NaN)" @commit="numberValue('spacing', $event)" /><StitchPresets
+          :label="$t('stitch.spacingPresets')"
           :values="stitchSpacingPresets"
           :disabled="e.busy"
           @choose="chooseNumber('spacing', $event)" /></span
     ></ToolField>
 
     <template v-if="e.stitch.tool!=='continue'">
-    <ToolField :label="`Inset (${e.unitSymbol})`">
+    <ToolField :label="$t('stitch.inset', { unit: e.unitSymbol })">
       <span class="tool-field-control"
-        > <LengthInput fixed aria-label="Stitch inset" :disabled="e.busy" :value="settings.inset" :min="0" @invalid="numberValue('inset', NaN)" @commit="numberValue('inset', $event)" /><StitchPresets
-          label="Inset"
+        > <LengthInput fixed :aria-label="$t('stitch.insetLabel')" :disabled="e.busy" :value="settings.inset" :min="0" @invalid="numberValue('inset', NaN)" @commit="numberValue('inset', $event)" /><StitchPresets
+          :label="$t('stitch.insetPresets')"
           :values="stitchInsetPresets"
           :disabled="e.busy"
           @choose="chooseNumber('inset', $event)" /></span
     ></ToolField>
 
-    <ToolField label="Alignment">
+    <ToolField :label="$t('stitch.alignment')">
       <select
         :disabled="e.busy || !!selected?.continuation"
-        aria-label="Stitch alignment"
+        :aria-label="$t('stitch.alignmentLabel')"
         :value="settings.alignment"
         @change="update('alignment', $event)"
       >
-        <option value="center">Center</option>
-        <option value="start">Start</option>
-        <option value="end">End</option>
+        <option value="center">{{ $t("stitch.alignments.center") }}</option>
+        <option value="start">{{ $t("stitch.alignments.start") }}</option>
+        <option value="end">{{ $t("stitch.alignments.end") }}</option>
       </select></ToolField>
     <ToolField
       v-if="!selected?.continuation"
       v-for="field in ['startClearance', 'endClearance'] as const"
       :key="field"
-      :label="field === 'startClearance' ? `Start clearance (${e.unitSymbol})` : `End clearance (${e.unitSymbol})`"
+      :label="field === 'startClearance' ? $t('stitch.startClearance', { unit: e.unitSymbol }) : $t('stitch.endClearance', { unit: e.unitSymbol })"
       ><LengthInput fixed :value="settings[field] ?? 0" :min="0" :disabled="e.busy || !!selected?.continuation" @invalid="numberValue(field, NaN)" @commit="numberValue(field, $event)" /></ToolField>
     </template>
-    <ToolField v-if="e.stitch.tool==='continue'" :label="`End clearance (${e.unitSymbol})`"><LengthInput :value="settings.endClearance ?? 0" :min="0" @commit="numberValue('endClearance', $event)" /></ToolField>
+    <ToolField v-if="e.stitch.tool==='continue'" :label="$t('stitch.endClearance', { unit: e.unitSymbol })"><LengthInput :value="settings.endClearance ?? 0" :min="0" @commit="numberValue('endClearance', $event)" /></ToolField>
     <div class="stitch-count">
-      <ToolField label="Hole count"><select aria-label="Stitch hole count mode" :value="settings.holeCount == null ? 'auto' : 'fixed'" :disabled="e.busy" @change="fixedCount"><option value="auto">Auto</option><option value="fixed">Fixed count</option></select></ToolField>
-      <ToolField v-if="settings.holeCount != null" label="Number of holes"><LengthInput scalar integer :value="settings.holeCount" :min="1" :max="100000" :step="1" :wheel="wheelHoleLimit !== null" :data-wheel-max="wheelHoleLimit" aria-label="Stitch hole count" :disabled="e.busy" @invalid="numberValue('holeCount', NaN)" @commit="numberValue('holeCount', $event)" /></ToolField>
-      <small v-if="settings.holeCount != null">Keeps your chisel spacing; the count sets the run length.</small>
+      <ToolField :label="$t('stitch.count.label')"><select :aria-label="$t('stitch.count.modeLabel')" :value="settings.holeCount == null ? 'auto' : 'fixed'" :disabled="e.busy" @change="fixedCount"><option value="auto">{{ $t("stitch.count.auto") }}</option><option value="fixed">{{ $t("stitch.count.fixed") }}</option></select></ToolField>
+      <ToolField v-if="settings.holeCount != null" :label="$t('stitch.count.number')"><LengthInput scalar integer :value="settings.holeCount" :min="1" :max="100000" :step="1" :wheel="wheelHoleLimit !== null" :data-wheel-max="wheelHoleLimit" :aria-label="$t('stitch.count.numberLabel')" :disabled="e.busy" @invalid="numberValue('holeCount', NaN)" @commit="numberValue('holeCount', $event)" /></ToolField>
+      <small v-if="settings.holeCount != null">{{ $t("stitch.count.help") }}</small>
     </div>
-    <ToolField v-if="selected?.continuation" :label="`Gap to next hole (${e.unitSymbol})`"><LengthInput aria-label="Gap to next hole" :value="selected.continuation.gap" :min=".001" :disabled="e.busy" @commit="editor.setContinuationGap($event)" @invalid="editor.stitch.error='Enter a positive continuation gap.'; editor.notify()" /></ToolField>
-    <small v-if="e.stitch.addingRun">Click the edge where the new run starts. Its spacing stays fixed.</small>
+    <ToolField v-if="selected?.continuation" :label="$t('stitch.continuationGap', { unit: e.unitSymbol })"><LengthInput :aria-label="$t('stitch.continuationGapLabel')" :value="selected.continuation.gap" :min=".001" :disabled="e.busy" @commit="editor.setContinuationGap($event)" @invalid="editor.stitch.error=$t('stitch.continuationGapInvalid'); editor.notify()" /></ToolField>
+    <small v-if="e.stitch.addingRun">{{ $t("stitch.addingRun") }}</small>
     <StitchTransfers />
     <p v-if="selected">
-      {{ e.stitchSelected.length }} selected. Master:
-      {{ selected.edges.map(edgeLabel).join(", ") }} · {{ editor.stitchHoleInfo }}
+      {{ $t("stitch.selectedMaster", { n: e.stitchSelected.length, edges: selected.edges.map(edgeLabel).join(", "), info: editor.stitchHoleInfo }) }}
     </p>
     </template>
     <p v-if="e.stitch.error" role="alert">{{ e.stitch.error }}</p>
     <p v-for="warning in warnings" :key="warning.key" role="alert">
-      {{ editor.displayName(warning.name) }}: {{ warning.message }}
+      {{ $t("stitch.warning", { name: editor.displayName(warning.name), message: warning.message }) }}
     </p>
   </ToolPopover>
   </div>

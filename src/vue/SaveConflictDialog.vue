@@ -24,28 +24,26 @@ function closed() {
 <template>
   <dialog ref="dialog" class="save-conflict" aria-labelledby="save-conflict-title" @close="closed">
     <template v-if="conflict?.reason === 'changed'">
-      <h2 id="save-conflict-title">File changed on disk</h2>
-      <p>
-        <strong>{{ conflict.name }}</strong> was changed outside Leather Pattern Studio after you opened or last saved
-        it, for example by a sync service on another device. Choose which version to keep.
-      </p>
+      <h2 id="save-conflict-title">{{ $t("saveConflict.changedTitle") }}</h2>
+      <i18n-t tag="p" keypath="saveConflict.changed" scope="global">
+        <template #name><strong>{{ conflict.name }}</strong></template>
+      </i18n-t>
       <div class="save-conflict-actions">
-        <button type="button" :disabled="e.fileBusy" @click="choose('copy')">Keep both (save a copy)</button>
-        <button type="button" :disabled="e.fileBusy" @click="choose('overwrite')">Overwrite with my version</button>
-        <button type="button" :disabled="e.fileBusy" @click="choose('reload')">Reload from disk</button>
-        <button type="button" :disabled="e.fileBusy" @click="choose('cancel')">Cancel</button>
+        <button type="button" :disabled="e.fileBusy" @click="choose('copy')">{{ $t("saveConflict.keepBoth") }}</button>
+        <button type="button" :disabled="e.fileBusy" @click="choose('overwrite')">{{ $t("saveConflict.overwrite") }}</button>
+        <button type="button" :disabled="e.fileBusy" @click="choose('reload')">{{ $t("saveConflict.reload") }}</button>
+        <button type="button" :disabled="e.fileBusy" @click="choose('cancel')">{{ $t("common.cancel") }}</button>
       </div>
     </template>
     <template v-else-if="conflict?.reason === 'missing'">
-      <h2 id="save-conflict-title">File no longer on disk</h2>
-      <p>
-        <strong>{{ conflict.name }}</strong> was moved or deleted after you opened or last saved it, possibly by a
-        sync service.
-      </p>
+      <h2 id="save-conflict-title">{{ $t("saveConflict.missingTitle") }}</h2>
+      <i18n-t tag="p" keypath="saveConflict.missing" scope="global">
+        <template #name><strong>{{ conflict.name }}</strong></template>
+      </i18n-t>
       <div class="save-conflict-actions">
-        <button type="button" :disabled="e.fileBusy" @click="choose('overwrite')">Save it again here</button>
-        <button type="button" :disabled="e.fileBusy" @click="choose('elsewhere')">Save to…</button>
-        <button type="button" :disabled="e.fileBusy" @click="choose('cancel')">Cancel</button>
+        <button type="button" :disabled="e.fileBusy" @click="choose('overwrite')">{{ $t("saveConflict.saveAgain") }}</button>
+        <button type="button" :disabled="e.fileBusy" @click="choose('elsewhere')">{{ $t("header.saveTo") }}</button>
+        <button type="button" :disabled="e.fileBusy" @click="choose('cancel')">{{ $t("common.cancel") }}</button>
       </div>
     </template>
   </dialog>

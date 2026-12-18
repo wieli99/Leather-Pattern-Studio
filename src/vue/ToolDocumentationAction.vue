@@ -34,6 +34,6 @@ const destination = computed(
     >
       <path d="M14 3h7v7M21 3 10 14M10 4H4v16h16v-6" />
     </svg>
-    Documentation
+    {{ $t("toolSearch.documentation") }}
   </a>
 </template>

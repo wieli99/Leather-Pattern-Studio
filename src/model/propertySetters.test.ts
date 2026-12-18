@@ -44,9 +44,9 @@ describe("property setters", () => {
     expect(getProperty(next, "x")).toBeCloseTo(20);
   });
   it("checks ranges", () => {
-    expect(propertyValueError("width", 0)).toMatch("≥");
-    expect(propertyValueError("sweep", 400)).toMatch("≤");
-    expect(propertyValueError("measurementSections", 2.5)).toMatch("whole");
+    expect(propertyValueError("width", 0)).toEqual({ rule: "min", limit: 0.001 });
+    expect(propertyValueError("sweep", 400)).toEqual({ rule: "max", limit: 360 });
+    expect(propertyValueError("measurementSections", 2.5)).toEqual({ rule: "whole" });
     expect(propertyValueError("x", -1e3)).toBeNull();
   });
 });

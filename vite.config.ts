@@ -7,6 +7,10 @@ export default defineConfig({
   cacheDir: process.env.VITE_CACHE_DIR ?? "node_modules/.vite",
   define: {
     __APP_VERSION__: JSON.stringify(JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version),
+    // vue-i18n build flags: Composition API only, with <i18n-t>, and no production devtools.
+    __VUE_I18N_FULL_INSTALL__: true,
+    __VUE_I18N_LEGACY_API__: false,
+    __INTLIFY_PROD_DEVTOOLS__: false,
   },
   // The manual opens in a separate tab; prepare its dependency before that tab loads.
   optimizeDeps: { include: ["markdown-it"] },

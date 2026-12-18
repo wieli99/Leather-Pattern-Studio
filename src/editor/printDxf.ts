@@ -1,3 +1,4 @@
+import { t, errorText } from "../i18n";
 import { printStitchGroups, resolvedPrintItems, type PrintLayout } from "../model/printLayout";
 import { isIndicator } from "../model/indicators";
 import { flattenContours } from "../model/flattenOutline";
@@ -7,9 +8,9 @@ import type { Doc, Point, Shape } from "../model/project";
 
 /** Cutting-software layers, written in a safe cutting order: inner work before the outlines that free a piece. */
 export const dxfLayers = [
-  { id: "markings", name: "MARKINGS", label: "Markings", color: 3, preview: "#00a000" },
-  { id: "holes", name: "STITCH_HOLES", label: "Stitch holes", color: 5, preview: "#0040ff" },
-  { id: "cut", name: "CUT", label: "Cut outlines", color: 1, preview: "#e00000" },
+  { id: "markings", name: "MARKINGS", color: 3, preview: "#00a000" },
+  { id: "holes", name: "STITCH_HOLES", color: 5, preview: "#0040ff" },
+  { id: "cut", name: "CUT", color: 1, preview: "#e00000" },
 ] as const;
 export type DxfLayer = (typeof dxfLayers)[number]["id"];
 export const allDxfLayers: DxfLayer[] = dxfLayers.map(layer => layer.id);
@@ -56,7 +57,7 @@ export function layoutDxf(doc: Doc, layout: PrintLayout, layers: readonly DxfLay
   let vertices = 0;
   const count = (n: number) => {
     vertices += n;
-    if (vertices > 500000) throw Error("Layout is too complex for DXF export");
+    if (vertices > 500000) throw Error(t("printExport.errors.dxfComplex"));
   };
   for (const item of resolvedPrintItems(doc, layout)) {
     if (item.hidden) continue;
@@ -75,7 +76,7 @@ export function layoutDxf(doc: Doc, layout: PrintLayout, layers: readonly DxfLay
       try {
         holes = stitchGeometry(s, group).holes;
       } catch (reason) {
-        warnings.push(`Skipped stitching on “${item.source.name}”: ${reason instanceof Error ? reason.message : String(reason)}`);
+        warnings.push(t("printExport.skippedStitching", { name: item.source.name, reason: errorText(reason) }));
         continue;
       }
       holes.forEach((hole, index) => {
@@ -97,7 +98,7 @@ export function layoutDxf(doc: Doc, layout: PrintLayout, layers: readonly DxfLay
   const chosen = entities.filter(e => layers.includes(e.layer))
     .sort((a, b) => allDxfLayers.indexOf(a.layer) - allDxfLayers.indexOf(b.layer) || a.area - b.area);
   if (!chosen.length)
-    throw Error([layers.length ? "Nothing to export on the selected layers" : "Choose at least one layer to export", ...warnings].join(". "));
+    throw Error([layers.length ? t("printExport.errors.dxfEmpty") : t("printExport.errors.dxfNoLayer"), ...warnings].join(". "));
   const n = (v: number) => String(Number(v.toFixed(8)));
   let nextHandle = 0x20;
   const handle = () => (nextHandle++).toString(16).toUpperCase();

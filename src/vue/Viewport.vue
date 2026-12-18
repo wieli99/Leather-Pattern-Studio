@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import { createId } from "../model/id";
 import { TouchGestureRouter } from "../editor/touchGestures";
 import { measureText, textFamily } from "../model/text";
@@ -28,7 +29,7 @@ function beginText(point: Point, original?: Shape) {
   });
 }
 function focusCanvas() {
-  if (props.textOnly) (canvas.value?.parentElement?.querySelector('canvas[aria-label="Print layout canvas"]') as HTMLCanvasElement | null)?.focus();
+  if (props.textOnly) (canvas.value?.parentElement?.querySelector("canvas[data-print-canvas]") as HTMLCanvasElement | null)?.focus();
   else canvas.value?.focus();
 }
 function cancelText() {
@@ -59,7 +60,7 @@ async function saveText() {
     const shape: Shape = {
       ...(d.original ?? {}),
       id: d.original?.id ?? createId(),
-      name: d.original?.name ?? "Text",
+      name: d.original?.name ?? t("objectNames.text"),
       kind: "text",
       text: layout.text,
       fontSize: size,
@@ -128,7 +129,7 @@ function outside(event: PointerEvent) {
       event.target.closest(".canvas-text-editor"))
   )
     return;
-  const onCanvas = event.target === canvas.value || (props.textOnly && event.target instanceof HTMLElement && event.target.getAttribute("aria-label") === "Print layout canvas");
+  const onCanvas = event.target === canvas.value || (props.textOnly && event.target instanceof HTMLElement && event.target.hasAttribute("data-print-canvas"));
   if (onCanvas) {
     event.preventDefault();
     event.stopPropagation();
@@ -315,7 +316,8 @@ defineExpose({ beginText, cancelText });
     ref="canvas"
     v-show="!textOnly"
     :style="{ cursor }"
-    aria-label="Pattern drawing canvas"
+    :aria-label="$t('app.canvas')"
+    data-model-canvas
     tabindex="0"
     @pointerdown="down"
     @dblclick="doubleClick"
@@ -356,7 +358,7 @@ defineExpose({ beginText, cancelText });
       ref="input"
       v-model="draft.text"
       v-variable-hints="'all'"
-      aria-label="Label text"
+      :aria-label="$t('app.labelText')"
       maxlength="10000"
       spellcheck="false"
       @keydown.esc.prevent="!$event.isComposing && cancelText()"

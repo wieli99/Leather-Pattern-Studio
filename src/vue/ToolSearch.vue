@@ -32,6 +32,8 @@ import ToolDocumentationAction from "./ToolDocumentationAction.vue";
 import { focusModelCanvas } from "./canvasFocus";
 import {
   toolCatalog as catalog,
+  toolName,
+  matchesTool,
   parseFavorites,
   defaultFavorites,
   favoritesStorageKey,
@@ -59,13 +61,7 @@ watch(
   { deep: true },
 );
 const results = computed(() =>
-  catalog.filter((t) =>
-    query.value
-      .toLowerCase()
-      .trim()
-      .split(/\s+/)
-      .every((word) => (t[1] + " " + t[3]).toLowerCase().includes(word)),
-  ),
+  catalog.filter((tool) => matchesTool(tool[0], query.value)),
 );
 async function show() {
   open.value = true;
@@ -165,7 +161,7 @@ function start(e: PointerEvent, id: string) {
   drag.start(e, {
     width: b.width,
     height: b.height,
-    label: catalog.find((t) => t[0] === id)![1],
+    label: toolName(id),
     count: 1,
   });
 }
@@ -186,31 +182,31 @@ onBeforeUnmount(() => {
           align="start"
           :side-offset="10"
           :collision-padding="12"
-          aria-label="Search tools"
+          :aria-label="$t('toolSearch.label')"
           @open-auto-focus.prevent="input?.focus()"
           @keydown="navigate"
         >
           <input
             ref="input"
             v-model="query"
-            aria-label="Search tools"
-            placeholder="Search tools…"
+            :aria-label="$t('toolSearch.label')"
+            :placeholder="$t('toolSearch.placeholder')"
           />
           <div class="search-results">
-            <p v-if="!results.length">No tools found.</p>
+            <p v-if="!results.length">{{ $t("toolSearch.noResults") }}</p>
             <ContextMenuRoot v-for="tool in results" :key="tool[0]"
               ><ContextMenuTrigger as-child
                 ><div class="search-row">
                   <FavoriteToolButton
                     :id="tool[0]"
-                    :label="tool[1]"
-                    :shortcut="tool[2]"
+                    :label="toolName(tool[0])"
+                    :shortcut="tool[1]"
                     @activated="close"
                   />
                   <DropdownMenuRoot :modal="false"
                     ><DropdownMenuTrigger
                       class="search-options"
-                      :aria-label="'Options for ' + tool[1]"
+                      :aria-label="$t('toolSearch.options', { tool: toolName(tool[0]) })"
                       >…</DropdownMenuTrigger
                     >
                     <DropdownMenuPortal
@@ -254,11 +250,11 @@ onBeforeUnmount(() => {
       <div
         class="transform-toolbox"
         role="toolbar"
-        aria-label="Transform selection"
+        :aria-label="$t('toolSearch.toolbar')"
       >
         <PopoverTrigger
-          aria-label="Search tools"
-          title="Search tools (F)"
+          :aria-label="$t('toolSearch.label')"
+          :title="$t('toolSearch.title')"
           aria-keyshortcuts="f"
           @click="query = ''"
           ><svg

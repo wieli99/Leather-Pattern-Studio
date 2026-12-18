@@ -9,6 +9,7 @@ import type { Controller } from "../editor/controller";
 import type { Binding } from "../generated/Binding";
 import LinkIcon from "./LinkIcon.vue";
 import { numericReaders } from "./numericWheel";
+import { messageText } from "../i18n";
 const props = withDefaults(
   defineProps<{
     controller?: Controller;
@@ -104,7 +105,7 @@ function change(event: Event) {
   draft.value = text;
   const n = numeric.value ? evaluate(text) ?? NaN : NaN;
   const linkError = numeric.value && !linksHere.value ? unlinkableError(text) : null;
-  invalidMessage.value = linkError ?? "";
+  invalidMessage.value = linkError ? messageText(linkError) : "";
   if (linkError) {
     invalid.value = true;
     return;
@@ -160,14 +161,14 @@ const shownLabel = computed(() => (props.dimension ? props.label.replace(/mm/g, 
 </script>
 <template>
   <label class="field" data-hint-edit="property">
-    <span>{{ shownLabel }}<span v-if="binding" class="field-link" :title="`Linked to ${binding.expression}`"><LinkIcon /></span></span>
+    <span>{{ shownLabel }}<span v-if="binding" class="field-link" :title="$t('field.linkedTo', { formula: binding.expression })"><LinkIcon /></span></span>
     <span class="field-input">
       <input
         :ref="register"
         v-numeric-wheel="typeof value === 'number' ? (dimension ? e.units : 'number') : false"
         :aria-label="shownLabel"
         :aria-description="binding ? `Linked to ${binding.expression}` : undefined"
-        :title="binding ? `Linked to ${binding.expression}` : undefined"
+        :title="binding ? $t('field.linkedTo', { formula: binding.expression }) : undefined"
         :disabled="!e.ready || !!e.transformTool || e.stitchMode"
         :aria-invalid="invalid"
         v-variable-hints="numeric ? (linksHere ? 'number' : { kinds: 'number', once: true }) : 'all'"
@@ -182,13 +183,14 @@ const shownLabel = computed(() => (props.dimension ? props.label.replace(/mm/g, 
         @blur="blur"
         @keydown="key"
       />
-      <small v-if="unitTag" class="formula-unit" :title="`Formula typed in ${unitTag}`">{{ unitTag }}</small>
+      <small v-if="unitTag" class="formula-unit" :title="$t('field.formulaUnit', { unit: unitTag })">{{ unitTag }}</small>
     </span>
     <small v-if="invalid" role="alert">
-      <template v-if="invalidMessage">{{ invalidMessage }}.</template>
-      <template v-else>Enter a valid value{{ min !== undefined ? ` ≥ ${dimension ? formatLength(min, e.units) : min}` : "" }}.</template>
+      <template v-if="invalidMessage">{{ $t("field.problem", { problem: invalidMessage }) }}</template>
+      <template v-else-if="min !== undefined">{{ $t("field.invalidMin", { min: dimension ? formatLength(min, e.units) : min }) }}</template>
+      <template v-else>{{ $t("field.invalid") }}</template>
     </small>
-    <small v-else-if="missing.length" class="field-warning" role="status">Unknown variable{{ missing.length > 1 ? "s" : "" }}: {{ missing.join(", ") }}</small>
+    <small v-else-if="missing.length" class="field-warning" role="status">{{ $t("field.unknownVariables", { names: missing.join(", ") }, missing.length) }}</small>
   </label>
 </template>
 <style scoped>

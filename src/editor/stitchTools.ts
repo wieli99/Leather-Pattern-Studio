@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 // French-iron slits turn with the seam tangent through the rounded corner.
 export const stitchLineIcon = "M3 20V10a7 7 0 0 1 7-7h10M6.15 18.85l1.7-1.7M6.15 13.85l1.7-1.7M6.45 8.3l2.4-.3M11.44 6.15l1.7 1.7M16.44 6.15l1.7 1.7";
 
@@ -14,13 +16,21 @@ export const convertStitchIcon = "M3.04 18.46l0.92 -0.92M3.14 14.68l0.99 -0.84M3
 
 export type StitchTool = "line" | "add" | "continue" | "transfer" | "link" | "unlink" | "merge" | "split" | "convert" | "path" | "delete";
 
-export const stitchTools: { id: StitchTool; label: string; hint: string; icon: string; separator?: boolean; strokeWidth?: number }[] = [
-  { id:"line", label:"Stitch line", hint:"Place stitching or edit selected lines.", icon:stitchLineIcon },
-  { id:"continue", label:"Continue run", hint:"Continue the selected section with an adjustable gap.", icon:"M3 15l2-2m3 2 2-2m3 2 2-2M17 8l4 4-4 4m-4-4h8" },
-  { id:"transfer", label:"Transfer stitching", hint:"Place selected stitching on receiving pieces.", icon:transferStitchIcon, separator:true },
-  { id:"link", label:"Link", hint:"Link independent lines with equal hole counts.", icon:linkStitchIcon },
-  { id:"unlink", label:"Unlink", hint:"Remove selected lines from count-check links.", icon:unlinkStitchIcon },
-  { id:"merge", label:"Merge", hint:"Join connected lines in selection order.", icon:"M3 5h6l4 7h8M3 19h6l4-7m4-4 4 4-4 4", separator:true },
-  { id:"split", label:"Split", hint:"Separate all edges or split at a chosen junction.", icon:"M3 12h7l5-7h6M10 12l5 7h6m-4-18 4 4-4 4m0 6 4 4-4 4" },
-  { id:"convert", label:"Convert to stitching line", hint:"Convert the selected path into editable stitching.", icon:convertStitchIcon, strokeWidth:1.2, separator:true },
+/** Tools shown on the stitching toolbar; the others are modes inside them. */
+export type ToolbarStitchTool = Exclude<StitchTool, "add" | "path" | "delete">;
+
+export const stitchTools: { id: ToolbarStitchTool; icon: string; separator?: boolean; strokeWidth?: number }[] = [
+  { id:"line", icon:stitchLineIcon },
+  { id:"continue", icon:"M3 15l2-2m3 2 2-2m3 2 2-2M17 8l4 4-4 4m-4-4h8" },
+  { id:"transfer", icon:transferStitchIcon, separator:true },
+  { id:"link", icon:linkStitchIcon },
+  { id:"unlink", icon:unlinkStitchIcon },
+  { id:"merge", icon:"M3 5h6l4 7h8M3 19h6l4-7m4-4 4 4-4 4", separator:true },
+  { id:"split", icon:"M3 12h7l5-7h6M10 12l5 7h6m-4-18 4 4-4 4m0 6 4 4-4 4" },
+  { id:"convert", icon:convertStitchIcon, strokeWidth:1.2, separator:true },
 ];
+
+/** The tool's name, shown as its popover heading and tooltip. */
+export const stitchToolLabel = (id: ToolbarStitchTool) => t(`stitch.tools.${id}.label`);
+/** What the tool does, shown under its heading and in its tooltip. */
+export const stitchToolHint = (id: ToolbarStitchTool) => t(`stitch.tools.${id}.hint`);

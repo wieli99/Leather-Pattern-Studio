@@ -9,7 +9,10 @@ import PinnablePopover from "./PinnablePopover.vue";
 import { computed } from "vue";
 import { editor } from "../editor/instance";
 import { useEditor } from "./useEditor";
+import { t } from "../i18n";
+import { languages, languagePreference, setLanguage, systemLanguage, type LanguagePreference } from "../i18n/language";
 const e = useEditor();
+const systemLanguageName = () => languages.find((language) => language.code === systemLanguage())!.name;
 const hasNumberVariables = computed(() => (e.value.variableDocument.variables ?? []).some((v) => v.kind === "number"));
 /** Number variables never convert, so a unit switch changes how new formulas read them. */
 function setUnits(units: UnitMode) {
@@ -17,13 +20,13 @@ function setUnits(units: UnitMode) {
   editor.units = units;
   editor.preferences();
   if (changed && hasNumberVariables.value) {
-    editor.message = `Variables did not convert: new formulas read them in ${units === "mm" ? "millimetres" : "inches"}. Existing links keep their size.`;
+    editor.message = units === "mm" ? t("settings.variablesNowMillimetres") : t("settings.variablesNowInches");
     editor.notify();
   }
 }
 </script>
 <template>
-  <PinnablePopover label="Settings" storage-key="settings">
+  <PinnablePopover :label="$t('settings.label')" storage-key="settings">
     <label>
       <input
         type="checkbox"
@@ -33,12 +36,12 @@ function setUnits(units: UnitMode) {
           editor.preferences();
         "
       />
-      Axis rulers
+      {{ $t("settings.axisRulers") }}
     </label>
     <label>
-      Grid style
+      {{ $t("settings.gridStyle") }}
       <select
-        aria-label="Grid style"
+        :aria-label="$t('settings.gridStyle')"
         :value="e.gridStyle"
         @change="
           editor.gridStyle = ($event.target as HTMLSelectElement).value as
@@ -47,25 +50,25 @@ function setUnits(units: UnitMode) {
           editor.preferences();
         "
       >
-        <option value="dots">Dots</option>
-        <option value="lines">Lines</option>
+        <option value="dots">{{ $t("settings.gridDots") }}</option>
+        <option value="lines">{{ $t("settings.gridLines") }}</option>
       </select>
     </label>
-    <label>Units
-      <select aria-label="Units" :value="e.units" @change="setUnits(($event.target as HTMLSelectElement).value as UnitMode)">
-        <option value="mm">Millimetres</option><option value="in-fractional">Inches (fractional)</option><option value="in-decimal">Inches (decimal)</option>
+    <label>{{ $t("settings.units") }}
+      <select :aria-label="$t('settings.units')" :value="e.units" @change="setUnits(($event.target as HTMLSelectElement).value as UnitMode)">
+        <option value="mm">{{ $t("settings.millimetres") }}</option><option value="in-fractional">{{ $t("settings.inchesFractional") }}</option><option value="in-decimal">{{ $t("settings.inchesDecimal") }}</option>
       </select>
     </label>
-    <label>Grid spacing ({{ e.unitSymbol }})
+    <label>{{ $t("settings.gridSpacing", { unit: e.unitSymbol }) }}
       <span class="grid-spacing-value">
-        <LengthInput :step=".1" :aria-label="`Grid spacing (${e.unitSymbol})`" :value="e.gridSize" :min=".001" @commit="editor.gridSize = $event; editor.preferences()" />
-        <StitchPresets label="Grid spacing" :values="e.units === 'mm' ? [0.5, 1, 5, 10, 50, 100] : [1/64, 1/32, 1/16, 1/8, 1/4, 1/2, 1].map(n => n * 25.4)" :disabled="false" @choose="editor.gridSize = $event; editor.preferences()" />
+        <LengthInput :step=".1" :aria-label="$t('settings.gridSpacing', { unit: e.unitSymbol })" :value="e.gridSize" :min=".001" @commit="editor.gridSize = $event; editor.preferences()" />
+        <StitchPresets :label="$t('settings.gridSpacingPresets')" :values="e.units === 'mm' ? [0.5, 1, 5, 10, 50, 100] : [1/64, 1/32, 1/16, 1/8, 1/4, 1/2, 1].map(n => n * 25.4)" :disabled="false" @choose="editor.gridSize = $event; editor.preferences()" />
       </span>
     </label>
     <label>
-      Theme
+      {{ $t("settings.theme") }}
       <select
-        aria-label="Theme"
+        :aria-label="$t('settings.theme')"
         :value="e.theme"
         @change="
           editor.theme = ($event.target as HTMLSelectElement).value;
@@ -73,22 +76,23 @@ function setUnits(units: UnitMode) {
         "
       >
         <option
-          v-for="theme in [
-            'dark',
-            'light',
-            'solarized',
-            'nord',
-            'contrast',
-          ]"
+          v-for="theme in ['dark', 'light', 'solarized', 'nord', 'contrast'] as const"
           :key="theme"
           :value="theme"
         >
-          {{
-            theme === "contrast"
-              ? "High Contrast"
-              : theme[0].toUpperCase() + theme.slice(1)
-          }}
+          {{ $t(`settings.themes.${theme}`) }}
         </option>
+      </select>
+    </label>
+    <label>
+      {{ $t("settings.language") }}
+      <select
+        :aria-label="$t('settings.language')"
+        :value="languagePreference"
+        @change="setLanguage(($event.target as HTMLSelectElement).value as LanguagePreference)"
+      >
+        <option value="auto">{{ $t("settings.languageAuto", { language: systemLanguageName() }) }}</option>
+        <option v-for="language in languages" :key="language.code" :value="language.code" :lang="language.code">{{ language.name }}</option>
       </select>
     </label>
     <ProjectsFolderSettings v-if="isTauri()" />

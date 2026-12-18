@@ -28,6 +28,7 @@ import {
   stitchDistances,
   type StitchSettings,
 } from "./stitch";
+import { ModelError } from "./message";
 export type StitchGroup = Omit<CoreStitchGroup, "side" | "settings"> & {
   side: 1 | -1;
   settings: StitchSettings;
@@ -55,7 +56,7 @@ function sample(at: (t: number) => Point): Point[] {
       visit(t, mid, a, p, depth + 1);
       visit(mid, u, p, b, depth + 1);
     } else result.push(b);
-    if (result.length > 200000) throw Error("Stitch geometry is too complex.");
+    if (result.length > 200000) throw new ModelError("errors.stitch.tooComplex");
   }
   for (let i = 0; i < 16; i++)
     visit(i / 16, (i + 1) / 16, at(i / 16), at((i + 1) / 16), 0);
@@ -132,7 +133,7 @@ export function stitchEdges(s: Shape): StitchEdge[] {
 /** Extract a defining edge without turning curves into stored sample points. */
 export function extractStitchEdge(source: Shape, key: string): Shape {
   const edge = stitchEdges(source).find(e => e.key === key);
-  if (!edge) throw Error("Choose an existing source edge.");
+  if (!edge) throw new ModelError("errors.stitch.sourceEdge");
   const base = { id: createId(), name: `${source.name} stitching`, radius: 0, rotation: 0, stitchOnly: true };
   if (stitchEdges(source).length === 1) return { ...source, ...base, radius: source.radius, rotation: source.rotation };
   const index = Number(key.split(":").at(-1));
@@ -182,7 +183,7 @@ function compoundStitchSource(s: Shape, keys: string[]) {
     }
     offset += contour.length;
   }
-  throw Error("Select connected stitch lines on one contour.");
+  throw new ModelError("errors.stitch.oneContour");
 }
 export function orderStitchEdges(
   s: Shape,
@@ -198,7 +199,7 @@ export function orderStitchEdges(
   const all = stitchEdges(s).map((e) => e.key),
     set = new Set(keys);
   if (set.size !== keys.length || keys.some((k) => !all.includes(k)))
-    throw Error("Stitch source edge no longer exists.");
+    throw new ModelError("errors.stitch.edgeGone");
   if (keys.length === all.length && stitchClosed(s)) {
     const i = all.indexOf(seam ?? keys[0]);
     return [...all.slice(i), ...all.slice(0, i)];
@@ -209,7 +210,7 @@ export function orderStitchEdges(
       (!set.has(all[(i + all.length - 1) % all.length]) ||
         (!stitchClosed(s) && i === 0)),
   );
-  if (start < 0) throw Error("Select connected stitch lines.");
+  if (start < 0) throw new ModelError("errors.stitch.connected");
   const ordered: string[] = [];
   for (let j = 0; j < all.length; j++) {
     const i = (start + j) % all.length;
@@ -218,7 +219,7 @@ export function orderStitchEdges(
     if (!stitchClosed(s) && i === all.length - 1) break;
   }
   if (ordered.length !== keys.length)
-    throw Error("Select connected stitch lines on the same shape.");
+    throw new ModelError("errors.stitch.sameShape");
   return ordered;
 }
 function offset(points: Point[], inset: number, side: number): Point[] {
@@ -245,10 +246,10 @@ function offset(points: Point[], inset: number, side: number): Point[] {
     const nx = -(a.y + b.y) * side,
       ny = (a.x + b.x) * side,
       den = 1 + a.x * b.x + a.y * b.y;
-    if (den < 1e-8) throw Error("Inset folds back at a cusp.");
+    if (den < 1e-8) throw new ModelError("errors.stitch.insetCusp");
     const delta = { x: (nx * inset) / den, y: (ny * inset) / den };
     if (Math.hypot(delta.x, delta.y) > 4 * inset + 1e-7)
-      throw Error("Inset produces an excessive miter.");
+      throw new ModelError("errors.stitch.insetMiter");
     return { x: p.x + delta.x, y: p.y + delta.y };
   });
 }
@@ -351,10 +352,10 @@ type Geometry = { points: Point[]; holes: { point: Point; angle: number }[]; len
 const geometryCache = new WeakMap<Shape, Map<string, Geometry | Error>>();
 export function resolveStitchRun(s: Shape, g: StitchGroup, groups: StitchGroup[], seen = new Set<string>()): StitchGroup {
   if (!g.continuation) return g;
-  if (seen.has(g.id)) throw Error("Stitch continuations cannot form a cycle.");
+  if (seen.has(g.id)) throw new ModelError("errors.stitch.cycle");
   seen.add(g.id);
   const previous = groups.find(p => p.id === g.continuation!.previousId);
-  if (!previous || previous.shapeId !== g.shapeId || previous.side !== g.side || JSON.stringify(previous.edges) !== JSON.stringify(g.edges)) throw Error("Continuation requires sections on the same path and side.");
+  if (!previous || previous.shapeId !== g.shapeId || previous.side !== g.side || JSON.stringify(previous.edges) !== JSON.stringify(g.edges)) throw new ModelError("errors.stitch.continuation");
   const resolved = resolveStitchRun(s, previous, groups, seen);
   const geometry = stitchGeometry(s, resolved);
   const start = geometry.distances.at(-1)! + g.continuation.gap;
@@ -409,7 +410,7 @@ function computeStitchGeometry(s: Shape, g: StitchGroup, materialSide = 1): Geom
         return crossing([result.points, outline]);
       });
       if (outside || crossesBoundary)
-        throw Error("Inset leaves the material of the source shape. Reduce the inset.");
+        throw new ModelError("errors.stitch.insetMaterial");
     }
     return result;
   }
@@ -465,7 +466,7 @@ function computeStitchGeometry(s: Shape, g: StitchGroup, materialSide = 1): Geom
       !p ||
       (!stitchClosed(s) && distance(p, source) > 4 * g.settings.inset + 0.001)
     )
-      throw Error("Stitch paths cannot form a valid miter join.");
+      throw new ModelError("errors.stitch.miterJoin");
     a[a.length - 1] = p;
     b[0] = p;
   }
@@ -475,14 +476,14 @@ function computeStitchGeometry(s: Shape, g: StitchGroup, materialSide = 1): Geom
       const a = sub(part.points[i], part.points[i - 1]),
         b = sub(part.original[i], part.original[i - 1]);
       if (a.x * b.x + a.y * b.y <= 0)
-        throw Error("Inset collapses this edge. Reduce the inset.");
+        throw new ModelError("errors.stitch.insetCollapses");
     }
   const points = parts.flatMap((p, i) => (i ? p.points.slice(1) : p.points));
-  if (crossing([points])) throw Error("Inset stitch path intersects itself.");
+  if (crossing([points])) throw new ModelError("errors.stitch.insetIntersects");
   if (stitchClosed(s) && g.settings.inset > 0 && materialSide > 0) {
     const outline = all.flatMap((e, i) => (i ? e.points.slice(1) : e.points));
     if (!pointInside(outline, points[0]) || crossing([points, outline]))
-      throw Error("Inset leaves the inside of the source shape.");
+      throw new ModelError("errors.stitch.insetInside");
   }
   const cumulative = [0];
   points
@@ -623,13 +624,13 @@ export function validateRunPositions(groups: StitchGroup[], shapes: Shape[], ret
       try { geometry=stitchGeometry(shape,run,groups); }
       catch (error) { if (retainInvalid) continue; throw error; }
       const start=geometry.distances[0],end=geometry.distances.at(-1)!;
-      if(!retainInvalid && spans.some(p=>p.edges.some(e=>run.edges.includes(e)) && Math.max(start,p.start)<=Math.min(end,p.end)+1e-6))throw Error("Stitch sections overlap. Reduce the count or adjust their start/gap and end clearance.");
+      if(!retainInvalid && spans.some(p=>p.edges.some(e=>run.edges.includes(e)) && Math.max(start,p.start)<=Math.min(end,p.end)+1e-6))throw new ModelError("errors.stitch.overlap");
       spans.push({edges:run.edges,start,end});
       for (const hole of geometry.holes) {
         const x=Math.round(hole.point.x*1e6),y=Math.round(hole.point.y*1e6);
         for (let dx=-1;dx<=1;dx++) for (let dy=-1;dy<=1;dy++) {
           const others=positions.get(`${x+dx},${y+dy}`) ?? [];
-          if (others.some(p => p.group.id!==run.id && p.group.edges.some(e => run.edges.includes(e)) && distance(p.point,hole.point)<1e-6)) throw Error("Two runs would place a hole at the same position. Adjust the start or continuation gap.");
+          if (others.some(p => p.group.id!==run.id && p.group.edges.some(e => run.edges.includes(e)) && distance(p.point,hole.point)<1e-6)) throw new ModelError("errors.stitch.sameHole");
         }
         const key=`${x},${y}`;
         positions.set(key,[...(positions.get(key) ?? []),{group:run,point:hole.point}]);

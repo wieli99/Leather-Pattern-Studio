@@ -2,6 +2,7 @@ import { fromMillimetres, unitSymbol, type UnitMode } from "./units";
 import type { Point } from "./project";
 
 import type { StitchSettings as CoreStitchSettings } from "../generated/StitchSettings";
+import { ModelError } from "./message";
 export type StitchSettings = CoreStitchSettings;
 export type StitchStyle = StitchSettings["style"];
 export type StitchAlignment = StitchSettings["alignment"];
@@ -23,7 +24,7 @@ export const stitchMarks = {
 } as const;
 
 export function validateStitchSettings(settings: StitchSettings, units: UnitMode = "mm"): void {
-  if (settings?.holeCount != null && (!Number.isInteger(settings.holeCount) || settings.holeCount < 1 || settings.holeCount > 100000)) throw Error("Hole count must be a whole number from 1 to 100000.");
+  if (settings?.holeCount != null && (!Number.isInteger(settings.holeCount) || settings.holeCount < 1 || settings.holeCount > 100000)) throw new ModelError("errors.stitch.holeCount");
   if (!settings || (settings.reversed != null && typeof settings.reversed !== "boolean")) throw Error("Invalid stitch settings");
   if (
     [settings.startClearance ?? 0, settings.endClearance ?? 0].some(
@@ -41,9 +42,12 @@ export function validateStitchSettings(settings: StitchSettings, units: UnitMode
     !Number.isFinite(settings.inset) ||
     settings.inset < 0
   ) {
-    throw new Error(
-      `Marker sizes must be between ${Number(fromMillimetres(0.1, units).toPrecision(8))} and ${Number(fromMillimetres(5, units).toPrecision(8))} ${unitSymbol(units)}. Stitch spacing must be at least ${Number(fromMillimetres(0.01, units).toPrecision(8))} ${unitSymbol(units)} and inset and clearances non-negative.`,
-    );
+    throw new ModelError("errors.stitch.settingsRange", {
+      min: Number(fromMillimetres(0.1, units).toPrecision(8)),
+      max: Number(fromMillimetres(5, units).toPrecision(8)),
+      spacing: Number(fromMillimetres(0.01, units).toPrecision(8)),
+      unit: unitSymbol(units),
+    });
   }
 }
 
@@ -55,12 +59,12 @@ export function stitchDistances(
 ): number[] {
   validateStitchSettings(settings);
   if (!Number.isFinite(length) || length <= 0)
-    throw new Error("Stitch path must have positive finite length.");
+    throw new ModelError("errors.stitch.pathLength");
   const start = settings.startClearance ?? 0,
     end = settings.endClearance ?? 0;
   length -= start + end;
   if (length <= 0)
-    throw Error("Start and end clearances leave no usable stitch length.");
+    throw new ModelError("errors.stitch.clearances");
   if (start || end || settings.holeCount != null) closed = false;
   const ratio = length / settings.spacing;
   const whole =
@@ -68,8 +72,8 @@ export function stitchDistances(
       ? Math.round(ratio)
       : Math.floor(ratio);
   const count = settings.holeCount ?? (closed ? Math.max(1, whole) : whole + 1);
-  if ((count - 1) * settings.spacing > length + 1e-7) throw Error("This hole count does not fit at the selected spacing.");
-  if (count > 100000) throw new Error("Stitch path exceeds 100000 holes.");
+  if ((count - 1) * settings.spacing > length + 1e-7) throw new ModelError("errors.stitch.countFit");
+  if (count > 100000) throw new ModelError("errors.stitch.holeLimit");
   const remainder = Math.max(0, length - (count - 1) * settings.spacing);
   const offset =
     settings.alignment === "start"
@@ -97,7 +101,7 @@ export function offsetStitchSegment(
   )
     throw new Error("Invalid stitch offset.");
   const length = Math.hypot(b.x - a.x, b.y - a.y);
-  if (length <= 1e-9) throw new Error("Cannot stitch a collapsed edge.");
+  if (length <= 1e-9) throw new ModelError("errors.stitch.collapsedEdge");
   const x = (-(b.y - a.y) / length) * inset * side;
   const y = ((b.x - a.x) / length) * inset * side;
   return [

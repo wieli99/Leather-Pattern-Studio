@@ -4,6 +4,7 @@
  * all access to it are owned by the native side; the webview only names folder-relative paths.
  */
 import { ref } from "vue";
+import { errorText } from "./i18n";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 export interface FolderStatus { path: string; name: string; available: boolean }
 export interface ProjectEntry { path: string; name: string; folder: string; modified: number | null; size: number }
@@ -15,7 +16,7 @@ function refresh(): Promise<void> {
   if (!isTauri()) return Promise.resolve();
   refreshing ??= invoke<FolderStatus | null>("projects_folder")
     .then(value => { status.value = value; error.value = ""; })
-    .catch(e => { error.value = String(e); })
+    .catch(e => { error.value = errorText(e); })
     .finally(() => { refreshing = undefined; });
   return refreshing;
 }
@@ -24,7 +25,7 @@ async function run(action: () => Promise<void>) {
   busy.value = true;
   error.value = "";
   try { await action(); }
-  catch (e) { error.value = e instanceof Error ? e.message : String(e); }
+  catch (e) { error.value = errorText(e); }
   finally { busy.value = false; }
 }
 function choose() {

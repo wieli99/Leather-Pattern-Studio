@@ -13,12 +13,6 @@ defineProps<{ adding?: boolean; disabled?: boolean }>();
     >
       <path d="m12 3 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z" />
     </svg>
-    {{
-      adding
-        ? disabled
-          ? "Favorites limit (10)"
-          : "Add to favorites"
-        : "Remove from favorites"
-    }}
+    {{ adding ? (disabled ? $t("favorites.limit", { n: 10 }) : $t("favorites.add")) : $t("favorites.remove") }}
   </button>
 </template>

@@ -1,4 +1,5 @@
 import { createId } from "../model/id";
+import { t } from "../i18n";
 import { isSvgCssValue, prepareSvgXml, rejectSvgGeometryCss, svgClassStyles, svgCondition, svgDeclarations, svgSwitchBranch, truncateSvgName } from "./svgImportCompatibility";
 import paper from "paper/dist/paper-core";
 import {
@@ -47,7 +48,7 @@ function resolveSvgFill(contours: Cubic[][], evenOdd: boolean): Cubic[][] {
   const candidates = contours.filter(hasNonCollinearControls);
   if (!candidates.length) return [];
   if (candidates.reduce((total, contour) => total + contour.length, 0) > 5000)
-    throw Error("SVG fill exceeds normalization limits (5000 segments)");
+    throw Error(t("svgImport.errors.fillLimit", { n: 5000 }));
   scope.activate();
   scope.setup(new scope.Size(1, 1));
   try {
@@ -64,7 +65,7 @@ function resolveSvgFill(contours: Cubic[][], evenOdd: boolean): Cubic[][] {
     if (candidates.length > 1) input.getIntersections(input, (location: paper.CurveLocation) => {
       if (location.hasOverlap() && location.path !== location.intersection.path &&
           !location.path.compare(location.intersection.path))
-        throw Error("Editable SVG cannot reliably resolve a fill with partially shared contour edges. Combine the fill boundaries in the source artwork or choose Import as image.");
+        throw Error(t("svgImport.errors.sharedEdges"));
       return false;
     });
     const output = input.unite(input, { insert: false });
@@ -218,7 +219,7 @@ function resolveSvgValue(key: string, raw: string | null, inherited: Style): str
   const keyword = value?.toLowerCase();
   const fallback = nonInherited.has(key) ? initialStyle[key] : inherited[key];
   if (keyword === "revert-layer" || (value && /\\|\b(?:var|env)\s*\(/i.test(value)))
-    throw Error(`Editable SVG cannot resolve ${key}: ${value}. Simplify the style or choose Import as image.`);
+    throw Error(t("svgImport.errors.styleValue", { property: key, value: value ?? "" }));
   if (keyword === "inherit" || (key === "color" && keyword === "currentcolor")) return inherited[key];
   if (keyword === "initial") return initialStyle[key];
   if (!value || keyword === "unset" || keyword === "revert") return fallback;
@@ -228,7 +229,7 @@ function resolveSvgValue(key: string, raw: string | null, inherited: Style): str
 /** Parse inert XML; source markup is never rendered or handed to a resource-loading importer. */
 export function parseVectorSvg(text: string): VectorImport {
   if (new TextEncoder().encode(text).length > 10 * 1024 * 1024)
-    throw Error("SVG exceeds 10 MiB");
+    throw Error(t("svgImport.errors.fileSize"));
   text = prepareSvgXml(text);
   const xml = new DOMParser().parseFromString(text, "image/svg+xml"),
     root = xml.documentElement;
@@ -237,9 +238,9 @@ export function parseVectorSvg(text: string): VectorImport {
   const warnings = new Map<string, number>();
   const warn = (s: string) => warnings.set(s, (warnings.get(s) ?? 0) + 1);
   if (/<\?xml-stylesheet/i.test(text))
-    warn("External stylesheets are unsupported and were not loaded.");
+    warn(t("svgImport.warnings.externalStylesheets"));
   if (root.hasAttribute("transform-origin") || root.querySelector("[transform-origin]"))
-    throw Error("Editable SVG cannot apply the transform-origin attribute. Remove it after baking the transform into the artwork or choose Import as image.");
+    throw Error(t("svgImport.errors.transformOrigin"));
   rejectSvgGeometryCss(root.getAttribute("style") ?? "");
   for (const element of root.querySelectorAll("[style]"))
     rejectSvgGeometryCss(element.getAttribute("style")!);
@@ -265,9 +266,7 @@ export function parseVectorSvg(text: string): VectorImport {
         (v && !/[a-z]/i.test(v.replace(/e[-+]?\d+/i, ""))) || v?.endsWith("px"),
     )
   )
-    warn(
-      "Pixel and unitless dimensions use 96 pixels per inch. Missing dimensions are inferred from the viewBox or default viewport; verify a known dimension.",
-    );
+    warn(t("svgImport.warnings.pixelDimensions"));
   const pixelsToMm = { ...identity, a: 25.4 / 96, d: 25.4 / 96 };
   let viewport = identity;
   if (vb) {
@@ -290,9 +289,7 @@ export function parseVectorSvg(text: string): VectorImport {
         (h - vb[3] * sy) *
         (match[2] === "YMin" ? 0 : match[2] === "YMid" ? 0.5 : 1);
       if (match[3] === "slice")
-        warn(
-          "Viewport clipping is not applied; all supported outlines are imported.",
-        );
+        warn(t("svgImport.warnings.viewportClipping"));
     }
     viewport = {
       a: sx,
@@ -351,7 +348,7 @@ export function parseVectorSvg(text: string): VectorImport {
   };
   const opacity = (property: string, s: string) => {
     if (s.includes("(") && CSS.supports(property, s))
-      throw Error(`Editable SVG cannot apply a CSS expression for ${property}. Use a number or percentage or choose Import as image.`);
+      throw Error(t("svgImport.errors.cssExpression", { property }));
     return Math.max(
       0,
       Math.min(1, s.endsWith("%") ? scalar(s.slice(0, -1)) / 100 : scalar(s)),
@@ -378,8 +375,8 @@ export function parseVectorSvg(text: string): VectorImport {
     children: ObjectNode[],
     depth: number,
   ) => {
-    if (depth > 100) throw Error("SVG nesting exceeds 100 levels");
-    if (++objectCount > 100000) throw Error("SVG exceeds element limits");
+    if (depth > 100) throw Error(t("svgImport.errors.nesting", { n: 100 }));
+    if (++objectCount > 100000) throw Error(t("svgImport.errors.elementLimit"));
     const tag = el.localName,
       label =
         el.getAttribute("inkscape:label") ||
@@ -389,17 +386,17 @@ export function parseVectorSvg(text: string): VectorImport {
     const describe = tag + (label ? " “" + label + "”" : "");
     if (["defs", "title", "desc", "metadata", "style"].includes(tag)) return;
     if (el.namespaceURI && el.namespaceURI !== "http://www.w3.org/2000/svg") {
-      warn("Omitted foreign element " + describe);
+      warn(t("svgImport.warnings.foreignElement", { element: describe }));
       return;
     }
     const active = svgCondition(el);
     if (active !== true) {
-      if (active === undefined) warn("Omitted " + describe + " with an unsupported rendering condition");
+      if (active === undefined) warn(t("svgImport.warnings.renderingCondition", { element: describe }));
       return;
     }
     const declarations = classStyle(el);
     const inline = svgDeclarations(el.getAttribute("style") ?? "", styleProperties,
-      () => warn("Unsupported inline style on " + describe));
+      () => warn(t("svgImport.warnings.inlineStyle", { element: describe })));
     for (const [key, declaration] of inline) {
       if (!declarations.get(key)?.important || declaration.important)
         declarations.set(key, declaration);
@@ -418,14 +415,14 @@ export function parseVectorSvg(text: string): VectorImport {
     )
       return;
     if (!supported.has(tag) || (tag === "svg" && depth > 0)) {
-      warn("Omitted unsupported " + describe);
+      warn(t("svgImport.warnings.unsupportedElement", { element: describe }));
       return;
     }
     const contentsGroup = tag === "g" && style.display === "contents";
     if (
       !contentsGroup && ["clip-path", "mask", "filter"].some(key => style[key] !== "none")
     ) {
-      warn("Omitted " + describe + " with clipping, masking, or filters");
+      warn(t("svgImport.warnings.clipping", { element: describe }));
       return;
     }
     for (const attribute of el.attributes) {
@@ -440,7 +437,7 @@ export function parseVectorSvg(text: string): VectorImport {
           "vector-effect",
         ].includes(attribute.localName)
       )
-        warn("Unsupported " + attribute.localName + " on " + describe);
+        warn(t("svgImport.warnings.attribute", { attribute: attribute.localName, element: describe }));
     }
     const local = contentsGroup ? identity : transform(el.getAttribute("transform"));
     const matrix = depth === 0
@@ -452,7 +449,7 @@ export function parseVectorSvg(text: string): VectorImport {
     if (effectiveAlpha === 0) return;
     if (container) {
       if (!contentsGroup && effectiveAlpha < 1)
-        warn("Group opacity flattened to individual outlines on " + describe);
+        warn(t("svgImport.warnings.groupOpacity", { element: describe }));
       const nodes: ObjectNode[] = [];
       const active = tag === "switch" ? svgSwitchBranch(el, warn) : undefined;
       if (tag === "switch" && !active) return;
@@ -470,7 +467,7 @@ export function parseVectorSvg(text: string): VectorImport {
         children.push({
           kind: "group",
           id: createId(),
-          name: safeLabel || "Imported group",
+          name: safeLabel || t("svgImport.importedGroup"),
           children: nodes,
         });
       return;
@@ -480,7 +477,7 @@ export function parseVectorSvg(text: string): VectorImport {
     const scaleY = Math.hypot(matrix.c, matrix.d);
     if (!scaleX || !scaleY ||
         (matrix.a / scaleX) * (matrix.d / scaleY) === (matrix.b / scaleX) * (matrix.c / scaleY)) {
-      warn("Omitted collapsed " + describe);
+      warn(t("svgImport.warnings.collapsed", { element: describe }));
       return;
     }
     const n = (key: string, fallback = 0) =>
@@ -505,7 +502,7 @@ export function parseVectorSvg(text: string): VectorImport {
     else if (tag === "polygon" || tag === "polyline") {
       const values = numbers(el.getAttribute("points") ?? "");
       if (values.length % 2) throw Error("Invalid SVG points");
-      if (values.length > 200000) throw Error("SVG exceeds geometry limits");
+      if (values.length > 200000) throw Error(t("model.errors.svg.limits"));
       const points = Array.from({ length: values.length / 2 }, (_, i) => ({
         x: values[i * 2],
         y: values[i * 2 + 1],
@@ -576,7 +573,7 @@ export function parseVectorSvg(text: string): VectorImport {
       }
     }
     segmentCount += contours.reduce((sum, c) => sum + c.curves.length, 0);
-    if (segmentCount > maxSegments) throw Error("SVG exceeds geometry limits");
+    if (segmentCount > maxSegments) throw Error(t("model.errors.svg.limits"));
     contours = contours
       .filter((c) => c.curves.length)
       .map((c) => ({
@@ -608,15 +605,15 @@ export function parseVectorSvg(text: string): VectorImport {
         Math.abs((matrix.a / scaleX) * (matrix.c / scaleY) +
           (matrix.b / scaleX) * (matrix.d / scaleY)) > 1e-8)
     )
-      warn("Nonuniform stroke scaling approximated on " + describe);
+      warn(t("svgImport.warnings.strokeScaling", { element: describe }));
     const fillAlpha = fillValue === "none" || tag === "line" ? 0 : effectiveAlpha * opacity("fill-opacity", style["fill-opacity"]);
     const strokeAlpha = strokeWidth === 0 ? 0 : strokeCoverage;
     const fillOpacity = (fill?.alpha ?? 0) * fillAlpha;
     const sourceStrokeOpacity = (stroke?.alpha ?? 0) * strokeAlpha;
     if (!stroke && strokeAlpha > 0)
-      warn("Unsupported stroke on " + describe + "; imported as outlines");
+      warn(t("svgImport.warnings.stroke", { element: describe }));
     if (effectiveAlpha < 1 && fillOpacity > 0 && sourceStrokeOpacity > 0)
-      warn("Opacity may appear stronger where fill and stroke overlap on " + describe);
+      warn(t("svgImport.warnings.overlapOpacity", { element: describe }));
     const synthesizedStroke = Math.max(fill ? 0 : fillAlpha, stroke ? 0 : strokeAlpha);
     const appearance = {
       fillColor: fill?.hex,
@@ -637,14 +634,14 @@ export function parseVectorSvg(text: string): VectorImport {
     let closed = sourceClosed;
     if (normalizeFill && (fillOpacity > 0 || (!openStrokeOpacity && fillCoverage > 0))) {
       closed = resolveSvgFill(contours.map(c => c.curves), evenOdd);
-      warn("Normalized " + (evenOdd ? "even-odd" : "nonzero") + " compound fill boundaries on " + describe);
+      warn(t(evenOdd ? "svgImport.warnings.evenOdd" : "svgImport.warnings.nonzero", { element: describe }));
     }
     const openFallback = singleOpenFallback && fillCoverage > 0 &&
       resolveSvgFill([open[0].curves], evenOdd).length > 0;
     if (!fill && fillAlpha > 0 && (closed.length || openFallback || openStrokeOpacity > 0))
-      warn("Unsupported fill on " + describe + "; imported as outlines");
+      warn(t("svgImport.warnings.fill", { element: describe }));
     if (openFallback) {
-      warn("Open path fills become unfilled outlines on " + describe + "; paths remain open");
+      warn(t("svgImport.warnings.openFill", { element: describe }));
     }
     const withLinearHandles = (curves: Cubic[]): Cubic[] => curves.map(curve => {
       const [a, b, c, d] = curve;
@@ -663,7 +660,7 @@ export function parseVectorSvg(text: string): VectorImport {
         !closedPath &&
         Math.hypot(first.x - last.x, first.y - last.y) < 1e-9
       ) {
-        warn("Omitted open subpath with coincident endpoints on " + describe);
+        warn(t("svgImport.warnings.coincidentEndpoints", { element: describe }));
         return;
       }
       const points = [first, ...curves.map((c) => c[3])];
@@ -675,7 +672,7 @@ export function parseVectorSvg(text: string): VectorImport {
         compound = [curves];
       const shape: Shape = {
         id: createId(),
-        name: truncateSvgName(safeLabel || "Imported " + tag, 200 - suffix.length) + suffix,
+        name: truncateSvgName(safeLabel || t("svgImport.importedElement", { element: tag }), 200 - suffix.length) + suffix,
         kind: compound ? "compound" : "control-curve",
         radius: 0,
         rotation: 0,
@@ -704,16 +701,14 @@ export function parseVectorSvg(text: string): VectorImport {
         shape.strokeWidth = sourceStrokeOpacity > 0 ? strokeWidth : shape.strokeOpacity ? 0.35 : undefined;
       }
       if (!shape.fillOpacity && !shape.strokeOpacity) {
-        warn("Omitted unpainted " + describe);
+        warn(t("svgImport.warnings.unpainted", { element: describe }));
         return;
       }
       const count = compound
         ? compound.reduce((n, c) => n + c.length, 0)
         : curves.length + 1;
       if (count > 10000)
-        throw Error(
-          "SVG outline exceeds document limit (10000 points or segments)",
-        );
+        throw Error(t("svgImport.errors.outlineLimit", { n: 10000 }));
       if (compound) {
         const b = bounds([shape]);
         shape.points = [
@@ -726,10 +721,10 @@ export function parseVectorSvg(text: string): VectorImport {
           (p) => p.x === shape.points[0].x && p.y === shape.points[0].y,
         )
       ) {
-        warn("Omitted zero-size " + describe);
+        warn(t("svgImport.warnings.zeroSize", { element: describe }));
         return;
       }
-      if (shapes.length >= 10000) throw Error("SVG exceeds object limits");
+      if (shapes.length >= 10000) throw Error(t("svgImport.errors.objectLimit"));
       shapes.push(shape);
       target.push({ kind: "object", id: shape.id });
       if (suffix || (synthesizedStroke && !fillOpacity && !sourceStrokeOpacity))
@@ -737,12 +732,12 @@ export function parseVectorSvg(text: string): VectorImport {
     };
     if (closed !== sourceClosed && openStrokeOpacity > 0) {
       const layers: ObjectNode[] = [];
-      if (closed.length) make(closed[0], closed, true, { strokeOpacity: 0, excludeFromDxf: true }, layers, " (fill)");
+      if (closed.length) make(closed[0], closed, true, { strokeOpacity: 0, excludeFromDxf: true }, layers, t("svgImport.fillSuffix"));
       if (sourceClosed.length)
-        make(sourceClosed[0], sourceClosed, true, { fillOpacity: 0 }, layers, " (stroke)");
+        make(sourceClosed[0], sourceClosed, true, { fillOpacity: 0 }, layers, t("svgImport.strokeSuffix"));
       for (const contour of open) make(contour.curves, undefined, false, {}, layers);
       if (layers.length) children.push({
-        kind: "group", id: createId(), name: safeLabel || "Imported " + tag, children: layers,
+        kind: "group", id: createId(), name: safeLabel || t("svgImport.importedElement", { element: tag }), children: layers,
       });
     } else {
       if (closed.length > 1) make(closed[0], closed);
@@ -769,7 +764,7 @@ export function parseVectorSvg(text: string): VectorImport {
     for (const node of nodes) {
       if (node.kind !== "group") continue;
       if (parentDepth >= 62)
-        throw Error("Editable SVG exceeds 61 nested groups. Reduce the SVG group nesting or choose Import as image.");
+        throw Error(t("svgImport.errors.groupNesting", { n: 61 }));
       verifyDepth(node.children, parentDepth + 1);
     }
   };
@@ -784,7 +779,7 @@ export function parseVectorSvg(text: string): VectorImport {
     stitchExcludedIds,
     warnings: [...warnings].map(
       ([message, count]) =>
-        message + (count > 1 ? ` (${count} occurrences)` : ""),
+        count > 1 ? t("svgImport.occurrences", { message, n: count }) : message,
     ),
     width: (w * 25.4) / 96,
     height: (h * 25.4) / 96,

@@ -1,6 +1,7 @@
 import type { Point, Shape } from "../model/project";
 import { zeroHandles } from "../model/curves";
 import { distance } from "../model/geometry";
+import { t } from "../i18n";
 export const variants = {
   select: ["select", "segment-select"],
   measurement: ["measurement", "size-square", "size-ruler"],
@@ -28,32 +29,8 @@ export type Mode =
   | (typeof variants.polyline)[number]
   | (typeof variants.rectangle)[number]
   | (typeof variants.circle)[number];
-export const labels: Record<Mode, string> = {
-  arrow: "Arrow",
-  "arrow-head": "Bodyless arrow",
-  crosshair: "Crosshair",
-  "size-square": "Square size guide",
-  "size-ruler": "Ruler size guide",
-  polygon: "Center polygon",
-  "polygon-box": "Bounding-box polygon",
-  curve: "Curve",
-  "control-curve": "Control point curve",
-  select: "Select",
-  "segment-select": "Select segments",
-  text: "Text",
-  measurement: "Measurement",
-  polyline: "Polyline",
-  rectangle: "Corner rectangle",
-  "rectangle-center": "Center rectangle",
-  "rectangle-three": "Three-point rectangle",
-  circle: "Center circle",
-  "circle-two": "Diameter circle",
-  "circle-three": "Three-point circle",
-  ellipse: "Bounding-box ellipse",
-  "ellipse-center": "Center ellipse",
-  arc: "Center arc",
-  "arc-three": "Three-point arc",
-};
+/** The drawing mode's name in the interface language, such as "Center circle". */
+export const modeLabel = (mode: Mode) => t(`modes.${mode}`);
 export const isCurveMode = (mode: string) =>
   mode === "curve" || mode === "control-curve";
 export const pointCount = (mode: Mode) =>
@@ -76,7 +53,7 @@ export function circumcenter(a: Point, b: Point, c: Point): Point {
     v = c.y - a.y,
     d = 2 * (x * v - y * u);
   if (Math.abs(d) < 1e-9 * Math.max(1, Math.hypot(x, y) * Math.hypot(u, v)))
-    throw Error("Choose three non-collinear points");
+    throw Error(t("construction.collinear"));
   return {
     x: a.x + (v * (x * x + y * y) - y * (u * u + v * v)) / d,
     y: a.y + (x * (u * u + v * v) - u * (x * x + y * y)) / d,
@@ -93,9 +70,9 @@ export function construct(
   let kind: Shape["kind"] = "polyline",
     out = points,
     rotation = 0;
-  if (!a || !b) throw Error("Place another point");
+  if (!a || !b) throw Error(t("construction.anotherPoint"));
   if (mode !== "measurement" && ([...variants.measurement, ...variants.drawing] as readonly string[]).includes(mode)) {
-    if (distance(a,b) < 1e-9) throw Error("Indicator must have positive size");
+    if (distance(a,b) < 1e-9) throw Error(t("construction.indicatorSize"));
     if (mode === "crosshair") {
       const radius = distance(a,b);
       return {id:"",name:"",kind:"crosshair",points:[a,{x:a.x+radius,y:a.y}],
@@ -110,7 +87,7 @@ export function construct(
   }
   if (mode === "measurement") {
     const len = distance(a, b);
-    if (len < 1e-9) throw Error("Choose distinct measurement endpoints");
+    if (len < 1e-9) throw Error(t("editor.measurementEndpoints"));
     return {
       id: "", name: "", kind: "measurement", points: [a, b], rotation: 0, radius: 0,
       ...(sections > 1 ? { measurementSections: sections } : {}),
@@ -121,7 +98,7 @@ export function construct(
   }
   if (mode === "polygon" || mode === "polygon-box") {
     const radius = distance(a, b);
-    if (radius < 1e-9) throw Error("Shape must have positive size");
+    if (radius < 1e-9) throw Error(t("construction.shapeSize"));
     const count = Math.max(3, Math.min(100, Math.round(sides)));
     const angle = Math.atan2(b.y - a.y, b.x - a.x);
     out = Array.from({ length: count }, (_, i) => ({
@@ -132,7 +109,7 @@ export function construct(
       const width = Math.abs(b.x - a.x),
         height = Math.abs(b.y - a.y);
       if (width < 1e-9 || height < 1e-9)
-        throw Error("Shape must have positive size");
+        throw Error(t("construction.shapeSize"));
       const unit = Array.from({ length: count }, (_, i) => ({
         x: Math.cos(-Math.PI / 2 + (i * 2 * Math.PI) / count),
         y: Math.sin(-Math.PI / 2 + (i * 2 * Math.PI) / count),
@@ -158,9 +135,9 @@ export function construct(
     out = [{ x: 2 * a.x - b.x, y: 2 * a.y - b.y }, b];
   }
   if (mode === "rectangle-three" || mode === "ellipse-center") {
-    if (!c) throw Error("Place the third point");
+    if (!c) throw Error(t("construction.thirdPoint"));
     const len = distance(a, b);
-    if (len < 1e-9) throw Error("Shape must have positive size");
+    if (len < 1e-9) throw Error(t("construction.shapeSize"));
     const ux = (b.x - a.x) / len,
       uy = (b.y - a.y) / len,
       h = (c.x - a.x) * -uy + (c.y - a.y) * ux;

@@ -61,12 +61,15 @@ import {
   type SmartGuide,
   snapCandidates,
   type SnapKind,
+  type GuideAlignment,
+  snapLabel,
 } from "./snapping";
+import { t, messageText, errorText } from "../i18n";
 import {
   construct,
   isCurveMode,
   pointCount,
-  labels,
+  modeLabel,
   variants,
   type Mode,
 } from "./construction";
@@ -109,7 +112,7 @@ import {
 import { Core, type Snapshot } from "./core";
 import { calibrateImage, hasGeometryBinding, minCalibrationSpan, pointInImage } from "../model/imageCalibration";
 import { idleStitchOperation, idleStitchSession, type AlignSession, type ArraySession, type CalibrationSession, type OffsetSession, type StitchSession, type TransformSession, type TransformTool, type TrimSession } from "./toolSessions";
-import { conflictCopyName, ProjectFiles, recovery, type Recovery, type SaveConflict, type SaveOptions } from "./persistence";
+import { conflictCopyName, parseOpenedProject, ProjectFiles, recovery, type Recovery, type SaveConflict, type SaveOptions } from "./persistence";
 // Frozen: comparing documents must not migrate stitching, e.g. the flattened holes of print scenes.
 const fingerprint = (doc: Doc) => {
   const tree = reconcileObjectTree(doc.objectTree ?? objectTreeFromShapes(doc.shapes), doc.shapes);
@@ -443,11 +446,11 @@ export class Controller {
     if (!this.selected.length) { this.notify(); return; }
     try {
       if (!Number.isFinite(this.offsetDistance) || Math.abs(this.offsetDistance) < 1e-8)
-        throw Error("Enter a non-zero finite offset distance.");
+        throw Error(t("editor.offsetDistance"));
       const selected = new Set(this.selected);
       const copies = this.document.shapes.filter(s => selected.has(s.id)).map(s => {
         try { return { sourceId: s.id, shape: offsetShape(s, this.offsetDistance, this.offsetJoin) }; }
-        catch (error) { throw Error(`${s.name}: ${String(error).replace(/^Error: /, "")}`); }
+        catch (error) { throw Error(t("editor.objectProblem", { name: s.name, problem: errorText(error) })); }
       });
       const bySource = new Map(copies.map(copy => [copy.sourceId, copy.shape]));
       const insert = (nodes: ObjectNode[]): ObjectNode[] => nodes.flatMap<ObjectNode>(node => {
@@ -462,7 +465,7 @@ export class Controller {
       offset.error = "";
       this.preview = next;
     } catch (error) {
-      offset.error = String(error).replace(/^Error: /, "");
+      offset.error = errorText(error);
     }
     this.notify();
   }
@@ -483,12 +486,12 @@ export class Controller {
   /** The open Calibrate image tool: two points picked on one image and their known distance. */
   calibration: CalibrationSession | null = null;
   get calibrationActive() { return !!this.calibration; }
-  /** Why Calibrate image cannot start for the current selection, or "" when it can. */
+  /** Why Calibrate image cannot start for the current selection (a `favorites.calibrateUnavailable` key), or "" when it can. */
   get calibrationUnavailable() {
     const image = this.selected.length === 1 ? this.document.shapes.find(s => s.id === this.selected[0]) : undefined;
-    if (image?.kind !== "image") return "Select one image";
-    if (this.isLocked(image.id) || this.isHidden(image.id)) return "Select a visible, unlocked image";
-    if (hasGeometryBinding(image)) return "Unlink the image's position and size from variables first";
+    if (image?.kind !== "image") return "selectImage";
+    if (this.isLocked(image.id) || this.isHidden(image.id)) return "selectVisibleImage";
+    if (hasGeometryBinding(image)) return "unlinkVariables";
     return "";
   }
   get canCalibrateImage() {
@@ -598,17 +601,17 @@ export class Controller {
     run.error = "";
     this.preview = null;
     const image = this.calibrationImage;
-    if (!image) run.error = "The image is no longer available.";
+    if (!image) run.error = t("calibration.imageGone");
     else if (run.stage !== "review") {
-      if (run.candidate && !pointInImage(image, run.candidate)) run.error = "Pick a point on the image.";
+      if (run.candidate && !pointInImage(image, run.candidate)) run.error = t("calibration.pickOnImage");
       else {
         const other = run.stage === "point1" ? run.p2 : run.p1;
         if (run.candidate && other && distance(other, run.candidate) < minCalibrationSpan)
-          run.error = "Pick two different points.";
+          run.error = t("calibration.samePoints");
       }
     } else if (run.p1 && run.p2 && run.distance !== null) {
       const result = calibrateImage(image, run.p1, run.p2, run.distance);
-      if (typeof result === "string") run.error = result;
+      if (typeof result === "string") run.error = t(`calibration.${result}`);
       else {
         try {
           const next = { ...this.document, shapes: this.document.shapes.map(s => s.id === image.id ? result : s) };
@@ -616,7 +619,7 @@ export class Controller {
           run.draft = next;
           this.preview = next;
         } catch (error) {
-          run.error = String(error).replace(/^Error: /, "");
+          run.error = errorText(error);
         }
       }
     }
@@ -771,7 +774,7 @@ export class Controller {
     const target = this.selectedCorner;
     if (!target) return;
     if (!Number.isFinite(value) || value < 0) {
-      this.transformError = "Enter a finite non-negative corner measurement.";
+      this.transformError = t("editor.cornerValue");
       this.notify();
       return;
     }
@@ -793,7 +796,7 @@ export class Controller {
   setAllCornerValue(value: number) {
     if (this.objectPicker || this.bulkCornerStyle === null) return;
     if (!Number.isFinite(value) || value < 0) {
-      this.transformError = "Enter a finite non-negative corner measurement.";
+      this.transformError = t("editor.cornerValue");
       this.notify();
       return;
     }
@@ -836,7 +839,7 @@ export class Controller {
       v.sx <= 0 ||
       v.sy <= 0
     ) {
-      this.transformError = "Enter finite values and positive scale factors.";
+      this.transformError = t("editor.transformValues");
       this.notify();
       return;
     }
@@ -844,7 +847,7 @@ export class Controller {
       const factor = values.sx !== undefined ? v.sx : v.sy;
       v.sx = factor; v.sy = factor;
     }
-    const t = (this.transformAngle * Math.PI) / 180;
+    const radians = (this.transformAngle * Math.PI) / 180;
     if (
       this.transformTool === "move" &&
       Number.isFinite(previous.x) &&
@@ -853,8 +856,8 @@ export class Controller {
       const dx = v.x - previous.x,
         dy = v.y - previous.y;
       this.transformPivot = {
-        x: this.transformPivot.x + dx * Math.cos(t) - dy * Math.sin(t),
-        y: this.transformPivot.y + dx * Math.sin(t) + dy * Math.cos(t),
+        x: this.transformPivot.x + dx * Math.cos(radians) - dy * Math.sin(radians),
+        y: this.transformPivot.y + dx * Math.sin(radians) + dy * Math.cos(radians),
       };
     }
     const basis = this.transform?.numericBasis;
@@ -879,8 +882,8 @@ export class Controller {
           : this.transformTool === "move"
             ? moveShape(
                 s,
-                v.x * Math.cos(t) - v.y * Math.sin(t),
-                v.x * Math.sin(t) + v.y * Math.cos(t),
+                v.x * Math.cos(radians) - v.y * Math.sin(radians),
+                v.x * Math.sin(radians) + v.y * Math.cos(radians),
               )
             : this.transformTool === "rotate"
               ? rotateShape(s, v.angle, p)
@@ -902,7 +905,7 @@ export class Controller {
       this.centerAutomaticPivot();
       void this.validatePreview(next);
     } catch (e) {
-      this.transformError = String(e);
+      this.transformError = errorText(e);
     }
     this.notify();
   }
@@ -951,6 +954,8 @@ export class Controller {
   private clipboardOrigin=createId();
   private clipboardPixel: Point | null = null;
   smartGuides: SmartGuide[] = [];
+  /** Value drawn beside the pointer during a rotate or corner drag. */
+  gestureReadout = "";
   grid = true;
   objects = true;
   units: UnitMode = "mm";
@@ -976,8 +981,8 @@ export class Controller {
   height = 700;
   space = false;
   gesture: Gesture | null = null;
-  message = "Starting geometry engine…";
-  name = "Untitled.leather";
+  message = t("status.starting");
+  name = `${t("editor.untitled")}.leather`;
   restore: Recovery | undefined;
   listeners = new Set<() => void>();
   version = 0;
@@ -1181,26 +1186,23 @@ export class Controller {
     try {
       const initial = await this.core.request("snapshot", 0);
       if (initial.document.version !== DOCUMENT_VERSION)
-        throw Error(
-          `Application expects document version ${DOCUMENT_VERSION}, but geometry worker returned ${initial.document.version}. Reload the page (Ctrl+Shift+R).`,
-        );
+        throw Error(t("errors.documentVersion", { expected: DOCUMENT_VERSION, actual: initial.document.version }));
       this.accept(initial);
       this.ready = true;
-      this.message = "Ready";
+      this.message = t("status.ready");
       try {
         this.restore = await recovery();
         if (!this.restore) {
           const legacy = localStorage.getItem("leather-recovery");
           if (legacy)
             this.restore = {
-              document: parseProject(legacy),
-              name: "Recovered.leather.json",
+              document: parseOpenedProject(legacy),
+              name: `${t("editor.recovered")}.leather.json`,
               time: Date.now(),
             };
         }
       } catch {
-        this.message =
-          "Recovery storage unavailable. Save project files regularly.";
+        this.message = t("errors.recoveryUnavailable");
       }
       this.notify();
     } catch (e) {
@@ -1208,7 +1210,7 @@ export class Controller {
     }
   }
   fail(e: unknown) {
-    this.message = e instanceof Error ? e.message : String(e);
+    this.message = errorText(e);
     this.notify();
   }
   accept(s: Snapshot) {
@@ -1234,13 +1236,13 @@ export class Controller {
         time: Date.now(),
         collapsedGroupIds: [...this.collapsedGroups],
       }).catch(() =>
-        this.fail(Error("Recovery storage failed. Save a project file.")),
+        this.fail(Error(t("errors.recoveryFailed"))),
       );
     }, 300);
   }
   async transact(operation: string, document?: Doc) {
     if ((operation === "commit" || operation === "preview") && document && !this.canCommitFromView(document)) {
-      throw Error("Edit source geometry on Model");
+      throw Error(t("errors.editOnModel"));
     }
     // Undo, redo and load replace the document a tool session previews from, so they end it.
     if (this.transformTool || this.stitchMode || this.booleanOperation ||
@@ -1290,42 +1292,42 @@ export class Controller {
     return this.stitch.operationSelection.flatMap(id=>{const group=doc.stitchGroups?.find(g=>g.id===id);return group ? [group] : [];});
   }
   stitchToolReason(tool: StitchTool): string {
-    if(this.busy || this.stitchToolPending) return "Wait for the current operation.";
-    if(this.selectionLocked) return "Unlock the selection first.";
+    if(this.busy || this.stitchToolPending) return t("stitch.reasons.busy");
+    if(this.selectionLocked) return t("stitch.reasons.selectionLocked");
     const doc=this.stitch.original ?? this.document;
     const ids=this.stitch.tool && !["line","add","continue","convert"].includes(this.stitch.tool) ? this.stitch.operationSelection : this.stitchSelected;
     const selectedIds=new Set(ids);
     if(tool==="link")for(const link of doc.stitchLinks ?? [])if(link.members.some(id=>selectedIds.has(id)))link.members.forEach(id=>selectedIds.add(id));
     const groups=[...selectedIds].flatMap(id=>{const group=doc.stitchGroups?.find(g=>g.id===id);return group ? [group] : [];});
     if(tool==="line" || tool==="add")return "";
-    if(tool==="convert")return this.convertiblePath && !(doc.stitchGroups ?? []).some(g=>g.shapeId===this.convertiblePath!.id) ? "" : "Select one unstitched path to convert.";
-    if(!groups.length || groups.length!==selectedIds.size)return "Select editable source stitching first.";
-    if(groups.some(g=>this.isLocked(g.shapeId)))return "Unlock the stitching first.";
+    if(tool==="convert")return this.convertiblePath && !(doc.stitchGroups ?? []).some(g=>g.shapeId===this.convertiblePath!.id) ? "" : t("stitch.reasons.convert");
+    if(!groups.length || groups.length!==selectedIds.size)return t("stitch.reasons.selectSource");
+    if(groups.some(g=>this.isLocked(g.shapeId)))return t("stitch.reasons.stitchingLocked");
     const first=groups[0];
     if(tool==="transfer")return "";
     if(tool==="continue") {
-      if(groups.length!==1 || first.holes)return "Select one editable section.";
-      if(!first.settings.holeCount)return "Set a fixed hole count before continuing this section.";
-      try {const geometry=computeStitches(doc.shapes.find(s=>s.id===first.shapeId)!,first,doc.stitchGroups);return geometry.distances.at(-1)!+first.settings.spacing<geometry.length-1e-6 ? "" : "Shorten this section or reserve end clearance first.";}catch{return "Correct invalid stitch geometry first.";}
+      if(groups.length!==1 || first.holes)return t("stitch.reasons.oneSection");
+      if(!first.settings.holeCount)return t("stitch.reasons.fixedCount");
+      try {const geometry=computeStitches(doc.shapes.find(s=>s.id===first.shapeId)!,first,doc.stitchGroups);return geometry.distances.at(-1)!+first.settings.spacing<geometry.length-1e-6 ? "" : t("stitch.reasons.noRoom");}catch{return t("stitch.reasons.invalidGeometry");}
     }
-    if(tool==="path")return groups.length===1 && doc.shapes.find(s=>s.id===first.shapeId)?.stitchOnly ? "" : "Select one editable stitching path.";
+    if(tool==="path")return groups.length===1 && doc.shapes.find(s=>s.id===first.shapeId)?.stitchOnly ? "" : t("stitch.reasons.path");
     if(tool==="delete")return "";
-    if(tool==="unlink")return (doc.stitchLinks ?? []).some(l=>l.members.some(id=>ids.includes(id))) ? "" : "Select a linked stitch line.";
+    if(tool==="unlink")return (doc.stitchLinks ?? []).some(l=>l.members.some(id=>ids.includes(id))) ? "" : t("stitch.reasons.unlink");
     if(tool==="link") {
-      if(groups.length<2)return "Select at least two lines with equal hole counts.";
-      try {return new Set(groups.map(g=>computeStitches(doc.shapes.find(s=>s.id===g.shapeId)!,g,doc.stitchGroups).holes.length)).size===1 ? "" : "Selected lines must have equal hole counts.";}catch{return "Correct invalid stitch geometry first.";}
+      if(groups.length<2)return t("stitch.reasons.linkTwo");
+      try {return new Set(groups.map(g=>computeStitches(doc.shapes.find(s=>s.id===g.shapeId)!,g,doc.stitchGroups).holes.length)).size===1 ? "" : t("stitch.reasons.linkCounts");}catch{return t("stitch.reasons.invalidGeometry");}
     }
-    if(groups.some(g=>g.settings.holeCount || g.holes))return "Only full-length edge lines can be merged or split.";
-    if(tool==="split")return groups.length===1 && first.edges.length>1 ? "" : "Select one line spanning multiple edges.";
-    if(groups.length<2 || groups.some(g=>g.shapeId!==first.shapeId))return "Select at least two connected lines on the same piece, in connection order.";
+    if(groups.some(g=>g.settings.holeCount || g.holes))return t("stitch.reasons.fullLength");
+    if(tool==="split")return groups.length===1 && first.edges.length>1 ? "" : t("stitch.reasons.split");
+    if(groups.length<2 || groups.some(g=>g.shapeId!==first.shapeId))return t("stitch.reasons.merge");
     try {
       const shape=doc.shapes.find(s=>s.id===first.shapeId)!;
-      if(!stitchClosed(shape) && groups.some(g=>g.side!==first.side))return "Select stitching on the same side.";
+      if(!stitchClosed(shape) && groups.some(g=>g.side!==first.side))return t("stitch.reasons.sameSide");
       orderStitchEdges(shape,groups.flatMap(g=>g.edges),first.edges[0]);
       const targets=(doc.stitchTransfers ?? []).filter(t=>ids.includes(t.masterId)).map(t=>t.targetId);
-      if(new Set(targets).size!==targets.length)return "Remove overlapping receiving assignments before merging.";
+      if(new Set(targets).size!==targets.length)return t("stitch.reasons.overlappingTransfers");
       return "";
-    }catch{return "Select at least two connected lines on the same piece, in connection order.";}
+    }catch{return t("stitch.reasons.merge");}
   }
   resetStitchOperation() {
     if(this.stitch.original)this.document=this.stitch.original;
@@ -1377,7 +1379,7 @@ export class Controller {
     } catch(reason) {
       this.document=this.stitch.original!;
       this.stitchSelected=[...this.stitch.operationSelection];
-      this.stitch.error=String(reason);
+      this.stitch.error=errorText(reason);
     } finally {this.stitchToolPending=false;this.notify();}
   }
   focusStitchLine(id: string) {
@@ -1415,7 +1417,7 @@ export class Controller {
         this.stitch.error = "";
       } catch (error) {
         this.stitch.hover = null;
-        this.stitch.error = String(error);
+        this.stitch.error = errorText(error);
       }
     }
   }
@@ -1433,9 +1435,9 @@ export class Controller {
   get selectedStitchLines() { return resolvedStitchGroups(this.document).filter(g=>this.stitchSelected.includes(g.id)); }
   get selectedTransfer() { return this.document.stitchTransfers?.find(t=>this.stitchSelected.includes(t.id)); }
   get transferStitchReason() {
-    if (!this.stitchSelected.length) return "Select the stitch lines to transfer.";
-    if (this.stitch.editingHoles) return "Select stitch lines rather than individual holes.";
-    if (this.stitchSelected.some(id=>!this.stitchGroups.some(g=>g.id===id))) return "Detach linked transfers before transferring them again.";
+    if (!this.stitchSelected.length) return t("stitch.reasons.transferSelect");
+    if (this.stitch.editingHoles) return t("stitch.reasons.transferHoles");
+    if (this.stitchSelected.some(id=>!this.stitchGroups.some(g=>g.id===id))) return t("stitch.reasons.transferAgain");
 
     return "";
   }
@@ -1518,32 +1520,32 @@ export class Controller {
   private computeTransferPreview() {
     const placement=this.stitch.transferPlacement;
     if (!placement) return {transfers:[] as StitchTransfer[],results:[] as ReturnType<typeof receivingStitches>[],skipped:[] as string[]};
-    const transfers:StitchTransfer[]=[],results:ReturnType<typeof receivingStitches>[]=[],skipped:string[]=[];
+    const transfers:StitchTransfer[]=[],results:ReturnType<typeof receivingStitches>[]=[],skipped:string[]=[],skippedTargets=new Set<string>();
     const sourceIds=new Set(this.selectedTransferSources.map(s=>s.id)),box=bounds(this.stitchTransferGhosts);
     for (const target of this.document.shapes) {
       if (sourceIds.has(target.id) || target.stitchParentId || this.isHidden(target.id)) continue;
       const other=bounds([target]);
       if(box.x>other.x+other.width || other.x>box.x+box.width || box.y>other.y+other.height || other.y>box.y+box.height)continue;
-      if (!stitchClosed(target) || target.stitchOnly || !stitchEdges(target).length) { skipped.push(`${target.name}: unsupported outline`); continue; }
-      if (this.isLocked(target.id)) { skipped.push(`${target.name}: locked`); continue; }
+      if (!stitchClosed(target) || target.stitchOnly || !stitchEdges(target).length) { skipped.push(t("stitch.transfer.skipped", { name: target.name, reason: t("stitch.transfer.unsupported") })); continue; }
+      if (this.isLocked(target.id)) { skipped.push(t("stitch.transfer.skipped", { name: target.name, reason: t("stitch.transfer.locked") })); continue; }
       let included=0;
       for (const groupId of placement.groupIds) {
         try {
           const transfer={...makeTransfer(this.document,groupId,target,this.transferGroupCenter(groupId),placement.angle,placement.placementId),number:Math.max(0,...(this.document.stitchTransfers ?? []).map(t=>t.number ?? 0))+1,id:JSON.stringify([placement.placementId,groupId,target.id])};
           const result=receivingStitches(this.document,transfer);
           if(result.included) { transfers.push(transfer);results.push(result);included+=result.included; }
-        } catch (reason) { skipped.push(`${target.name}: ${String(reason)}`); }
+        } catch (reason) { skipped.push(t("stitch.transfer.skipped", { name: target.name, reason: errorText(reason) })); skippedTargets.add(target.id); }
       }
-      if(!included && !skipped.some(message=>message.startsWith(`${target.name}:`))) skipped.push(`${target.name}: no selected holes inside`);
+      if(!included && !skippedTargets.has(target.id)) skipped.push(t("stitch.transfer.skipped", { name: target.name, reason: t("stitch.transfer.noHoles") }));
     }
     return {transfers,results,skipped};
   }
   async placeStitchTransfer() {
     this.flushTransferPointer();
     if (!this.stitch.transferPlacement || this.busy) return;
-    if(this.stitch.transferPlacement.phase!=="placed"){this.message="Left-click to place the preview first.";this.notify();return;}
+    if(this.stitch.transferPlacement.phase!=="placed"){this.message=t("stitch.transfer.placeFirst");this.notify();return;}
     const preview=this.stitchTransferPreview;
-    if (!preview.transfers.length) { this.stitch.error=preview.skipped.join("; ") || "No receiving piece contains the selected stitching. Move the preview onto an unlocked closed piece.";this.notify();return; }
+    if (!preview.transfers.length) { this.stitch.error=preview.skipped.join("; ") || t("stitch.transfer.noReceiver");this.notify();return; }
     const placement=this.stitch.transferPlacement;
     const next={...this.document,stitchTransfers:[...(this.document.stitchTransfers ?? []),...preview.transfers]};
     const before=this.document,baseline=this.stitch.original,originalSettings=this.stitch.originalSettings;
@@ -1553,7 +1555,7 @@ export class Controller {
     if(this.stitch.error) {this.document=before;this.stitch.original=baseline;this.stitch.originalSettings=originalSettings;this.stitchSelected=[...placement.groupIds];this.stitch.transferPlacement=placement;this.stitch.tool="transfer";this.notify();return;}
     this.stitchSelected=[...placement.groupIds];
     const names=[...new Set(preview.results.map(r=>r.target.name))];
-    this.message=`Transferred stitching to ${names.join(", ")}.${preview.skipped.length ? ` Skipped: ${preview.skipped.join("; ")}.` : ""}`;
+    this.message=preview.skipped.length ? t("stitch.transfer.doneSkipped", { pieces: names.join(", "), skipped: preview.skipped.join("; ") }) : t("stitch.transfer.done", { pieces: names.join(", ") });
     this.notify();
   }
   async removeStitchTransfer(id: string,detach=false) {
@@ -1563,7 +1565,7 @@ export class Controller {
     try {
       const data=detach ? detachTransfer(this.document,transfer) : {shapes:[],groups:[]};
       if(await this.commit({...this.document,shapes:[...this.document.shapes,...data.shapes],objectTree:[...this.tree,...data.shapes.map(shape=>({kind:"object" as const,id:shape.id}))],stitchTransfers:this.document.stitchTransfers?.filter(t=>t.id!==id),stitchGroups:[...this.stitchGroups,...data.groups]})) this.stitchSelected=data.groups.map(g=>g.id);
-    } catch(reason) {this.stitch.error=String(reason);}
+    } catch(reason) {this.stitch.error=errorText(reason);}
     this.notify();
   }
   async editStitchPath() {
@@ -1592,21 +1594,21 @@ export class Controller {
     try {
       if (await this.commit({ ...this.document, stitchGroups: [...this.stitchGroups,next] })) {
         this.stitchSelected=[next.id]; this.stitchHoleNumber=1; this.stitchHoleNumbers=[1]; this.stitch.editingHoles=false; this.stitch.addingRun=false;
-        try {this.validateRunHoles(this.stitchGroups);}catch(reason){this.stitch.error=String(reason);}
+        try {this.validateRunHoles(this.stitchGroups);}catch(reason){this.stitch.error=errorText(reason);}
       }
-    } catch (error) { this.stitch.error = String(error); }
+    } catch (error) { this.stitch.error = errorText(error); }
     this.notify();
   }
   setContinuationGap(gap: number) {
     const g = this.stitchGroups.find(g => g.id === this.stitchSelected[0]);
     if (!g?.continuation) return;
-    if (!Number.isFinite(gap) || gap <= 0) { this.stitch.error = "Gap to next hole must be positive."; this.notify(); return; }
+    if (!Number.isFinite(gap) || gap <= 0) { this.stitch.error = t("stitch.errors.gap"); this.notify(); return; }
     const next = { ...g, continuation: { ...g.continuation, gap } };
     try {
       this.validateRunHoles(this.stitchGroups.map(p => p.id === g.id ? next : p));
       void this.commit({ ...this.document, stitchGroups: this.stitchGroups.map(p => p.id === g.id ? next : p) });
       this.stitch.error = "";
-    } catch (error) { this.stitch.error = String(error); }
+    } catch (error) { this.stitch.error = errorText(error); }
     this.notify();
   }
   get convertiblePath() {
@@ -1622,8 +1624,7 @@ export class Controller {
     const shape = this.convertiblePath;
     if (!this.stitchMode || !shape || this.busy || this.stitch.draft) return;
     if (this.stitchGroups.some((g) => g.shapeId === shape.id)) {
-      this.stitch.error =
-        "Remove existing stitching before converting this path.";
+      this.stitch.error = t("stitch.errors.convertStitched");
       this.notify();
       return;
     }
@@ -1650,7 +1651,7 @@ export class Controller {
         this.stitch.error = "";
       }
     } catch (error) {
-      this.stitch.error = String(error);
+      this.stitch.error = errorText(error);
     }
     this.notify();
   }
@@ -1692,10 +1693,10 @@ export class Controller {
     this.toolSelection = { ids: [...this.selected], groups: [...this.selectedGroups] };
   }
   get toolSelectionError() {
-    if (!this.selected.length) return "Choose at least one object.";
-    if (this.selected.some(id => this.isHidden(id) || this.isLocked(id))) return "Choose visible, unlocked objects.";
-    if (this.transformTool === "corner" && this.active.some(s => !cornerPoints(s).length)) return "Choose objects with editable corners.";
-    if (this.trimMode && !this.booleanOperation && this.active.some(s => !isOutlineKind(s.kind))) return "Choose trimmable outlines.";
+    if (!this.selected.length) return t("editor.selection.none");
+    if (this.selected.some(id => this.isHidden(id) || this.isLocked(id))) return t("editor.selection.visibleUnlocked");
+    if (this.transformTool === "corner" && this.active.some(s => !cornerPoints(s).length)) return t("editor.selection.corners");
+    if (this.trimMode && !this.booleanOperation && this.active.some(s => !isOutlineKind(s.kind))) return t("editor.selection.trimmable");
     return "";
   }
   pickToolObject(id: string, shift = false) {
@@ -1871,7 +1872,7 @@ export class Controller {
       const shape=this.document.shapes.find(s=>s.id===next.shapeId)!;
       const last=this.stitchGeometry(shape,previous).distances.at(-1)!;
       const gap=(next.settings.startClearance ?? 0)-last;
-      if(previous.shapeId!==next.shapeId || JSON.stringify(previous.edges)!==JSON.stringify(next.edges) || gap<=0)throw Error("Continue farther along the same edge, after the selected section.");
+      if(previous.shapeId!==next.shapeId || JSON.stringify(previous.edges)!==JSON.stringify(next.edges) || gap<=0)throw Error(t("stitch.errors.continueFarther"));
       next={...next,continuation:{previousId:previous.id,gap},settings:{...next.settings,spacing:previous.settings.spacing,inset:previous.settings.inset}};
     }
     if (shift && !onOccupiedEdge) {
@@ -1906,9 +1907,7 @@ export class Controller {
         neighbors.length === 2 &&
         signature(neighbors[0]) !== signature(neighbors[1])
       )
-        throw Error(
-          "Neighboring stitch lines have different settings. Match their settings before auto-merging.",
-        );
+        throw Error(t("stitch.errors.neighborSettings"));
       if (neighbors.length) {
         const master =
           this.stitchSelected
@@ -1957,7 +1956,7 @@ export class Controller {
   }
   private stitchLineClick(raw: Point,shift: boolean,alt=false,ctrl=false) {
     if (this.stitch.transferPlacement) { this.updateStitchTransfer(raw,alt);this.stitch.transferPlacement.phase="placed";this.notify();return; }
-    if (this.stitch.draft) { this.stitch.error="Apply or cancel invalid settings before changing selection.";this.notify();return; }
+    if (this.stitch.draft) { this.stitch.error=t("stitch.errors.invalidDraft");this.notify();return; }
     if (alt) {
       const hit=this.stitchLineAt(raw);
       const piece=hit ? (this.document.stitchTransfers?.find(t=>t.id===hit.id) ? this.document.shapes.find(s=>s.id===hit.shapeId) : stitchPiece(this.document,hit)) : [...this.document.shapes].reverse().find(s=>!s.stitchParentId && !this.isHidden(s.id) && !this.isLocked(s.id) && (hitTest(s,raw,this.pick(8),this.units) || (stitchClosed(s) && materialContains(s,raw))));
@@ -1980,7 +1979,7 @@ export class Controller {
         try {this.stitchGeometry(shape,group).holes.forEach((hole,index)=>{const d=distance(raw,hole.point);if(hitStitchHole(group,index,hole,raw,this.pick(10)) && d<nearest){nearest=d;picked={groupId:group.id,number:index+1};}});}catch{continue;}
       }
       if(picked && this.document.stitchTransfers?.some(t=>t.id===picked!.groupId)) {
-        this.stitchSelected=[picked.groupId];this.stitch.editingHoles=false;this.stitch.holeSelection=[];this.message="This transferred hole follows its source. Detach to edit it independently.";
+        this.stitchSelected=[picked.groupId];this.stitch.editingHoles=false;this.stitch.holeSelection=[];this.message=t("stitch.transferredHole");
       } else if(picked) {
         const pickedHole=picked;
         this.stitch.holeSelection=shift ? (this.stitch.holeSelection.some(h=>h.groupId===pickedHole.groupId && h.number===pickedHole.number) ? this.stitch.holeSelection.filter(h=>h.groupId!==pickedHole.groupId || h.number!==pickedHole.number) : [...this.stitch.holeSelection,pickedHole]) : [pickedHole];
@@ -1992,8 +1991,7 @@ export class Controller {
     }
     this.stitch.editingHoles=false;this.stitch.holeSelection=[];
     if (this.stitch.draft) {
-      this.stitch.error =
-        "Apply or cancel settings before selecting another line.";
+      this.stitch.error = t("stitch.errors.pendingDraft");
       this.notify();
       return;
     }
@@ -2030,7 +2028,7 @@ export class Controller {
       });
       this.stitch.error = "";
     } catch (e) {
-      this.stitch.error = String(e);
+      this.stitch.error = errorText(e);
       this.notify();
     }
   }
@@ -2061,7 +2059,7 @@ export class Controller {
         this.stitch.draft = null;
       }
     } catch (e) {
-      this.stitch.error = String(e);
+      this.stitch.error = errorText(e);
     }
     this.notify();
   }
@@ -2086,7 +2084,7 @@ export class Controller {
             draft,
           );
       } catch (error) {
-        this.stitch.error = String(error);
+        this.stitch.error = errorText(error);
         this.notify();
         return;
       }
@@ -2095,7 +2093,7 @@ export class Controller {
       this.cancel();
       if (!(await this.commit(next))) {
         this.document=next; this.stitch.original=original; this.stitch.originalSettings=originalSettings;
-        this.stitch.active = true; this.stitch.tool=operation;this.stitch.operationSelection=operationSelection;this.stitchSelected=selected; this.stitch.error=this.message || "The stitching session could not be applied.";
+        this.stitch.active = true; this.stitch.tool=operation;this.stitch.operationSelection=operationSelection;this.stitchSelected=selected; this.stitch.error=this.message || t("stitch.errors.sessionFailed");
         this.notify(); return;
       }
       this.stitchSettings = defaults;
@@ -2121,32 +2119,32 @@ export class Controller {
     };
     try {
       const holes = count(id);
-      let info = `${holes} ${holes === 1 ? "hole" : "holes"}`;
+      let info = t("stitch.holeCount", { n: holes }, holes);
       const link = (this.document.stitchLinks ?? []).find(link => link.members.includes(id));
       if (link?.members.length === 2) {
         try {
           const difference = holes - count(link.members.find(member => member !== id)!);
-          if (difference) info += ` · ${Math.abs(difference)} ${difference < 0 ? "missing" : "too many"}`;
+          if (difference) info = t(difference < 0 ? "stitch.holeCountMissing" : "stitch.holeCountExtra", { count: info, n: Math.abs(difference) });
         } catch { /* The other member has no count to compare. */ }
       }
       return info;
     } catch {
-      return "Hole count unavailable";
+      return t("stitch.holeCountUnavailable");
     }
   }
   get stitchLinkReason(): string {
     const ids = new Set(this.stitchSelected);
     for (const link of this.document.stitchLinks ?? [])
       if (link.members.some(id => ids.has(id))) for (const id of link.members) ids.add(id);
-    if (ids.size < 2) return "Select at least two stitch lines.";
+    if (ids.size < 2) return t("stitch.reasons.linkSelect");
     try {
       const counts = [...ids].map(id => {
         const g = this.stitchGroups.find(g => g.id === id)!;
         return this.stitchGeometry(this.document.shapes.find(s => s.id === g.shapeId)!, g).holes.length;
       });
-      return new Set(counts).size === 1 ? "" : "Linked lines must have the same number of holes.";
+      return new Set(counts).size === 1 ? "" : t("stitch.reasons.linkedCounts");
     } catch {
-      return "Linked lines must have valid stitch geometry.";
+      return t("stitch.reasons.linkedGeometry");
     }
   }
   async linkStitches(unlink = false) {
@@ -2174,7 +2172,7 @@ export class Controller {
       if (!(await this.commit({ ...this.document, stitchLinks: remaining }))) return;
       this.stitch.error = "";
     } catch (error) {
-      this.stitch.error = String(error);
+      this.stitch.error = errorText(error);
     }
     this.notify();
   }
@@ -2184,15 +2182,15 @@ export class Controller {
       const holes = this.stitchGeometry(s, source).holes;
       for (const [number, settings] of Object.entries(source.holeOverrides ?? {})) {
         const hole = holes[Number(number) - 1];
-        if (!hole) throw Error("Restore out-of-range overridden holes before changing stitch topology.");
+        if (!hole) throw Error(t("stitch.errors.overrideOutOfRange"));
         let best: { group: StitchGroup; number: string; distance: number } | undefined;
         for (const target of targets) this.stitchGeometry(s, target).holes.forEach((candidate, index) => {
           const distance = Math.hypot(candidate.point.x - hole.point.x, candidate.point.y - hole.point.y);
           if (!best || distance < best.distance) best = { group: target, number: String(index + 1), distance };
         });
-        if (!best) throw Error("No resulting hole can retain this override.");
+        if (!best) throw Error(t("stitch.errors.overrideLost"));
         const previous = best.group.holeOverrides![best.number];
-        if (previous && JSON.stringify(previous) !== JSON.stringify(settings)) throw Error("Two different hole overrides would occupy the same hole.");
+        if (previous && JSON.stringify(previous) !== JSON.stringify(settings)) throw Error(t("stitch.errors.overrideConflict"));
         best.group.holeOverrides![best.number] = settings;
       }
     }
@@ -2206,13 +2204,13 @@ export class Controller {
       );
       const master=sources[0];
       if (!master || sources.some(g=>!g || g.shapeId!==master.shapeId))
-        throw Error("Select at least two connected lines on the same shape.");
-      if (sources.some(g=>g.settings.holeCount || g.holes)) throw Error("Only full-length edge lines can be merged. Counted runs stay independently adjustable.");
+        throw Error(t("stitch.errors.mergeSameShape"));
+      if (sources.some(g=>g.settings.holeCount || g.holes)) throw Error(t("stitch.errors.mergeFullLength"));
       const receivers=(this.document.stitchTransfers ?? []).filter(t => this.stitchSelected.includes(t.masterId)).map(t=>t.targetId);
-      if (new Set(receivers).size !== receivers.length) throw Error("Both lines have a receiving assignment on the same piece. Remove one assignment before merging.");
+      if (new Set(receivers).size !== receivers.length) throw Error(t("stitch.errors.mergeTransfers"));
       const s = this.document.shapes.find((s) => s.id === master.shapeId)!;
       if (!stitchClosed(s) && sources.some(g=>g.side!==master.side))
-        throw Error("Stitch lines must use the same side.");
+        throw Error(t("stitch.errors.mergeSide"));
       let edges=[...master.edges];
       for(const group of sources.slice(1))edges=orderStitchEdges(s,[...edges,...group.edges],master.edges[0]);
       const merged = {
@@ -2232,14 +2230,14 @@ export class Controller {
       this.stitchSelected = [master.id];
       this.stitch.error = "";
     } catch (e) {
-      this.stitch.error = String(e);
+      this.stitch.error = errorText(e);
     }
     this.notify();
   }
   async splitStitches(junction?: number) {
     const g = this.stitchGroups.find((g) => g.id === this.stitchSelected[0]);
     if (!g || this.stitch.draft || this.busy) return;
-    if (g.settings.holeCount || g.holes) { this.stitch.error = "Only full-length edge lines can be split."; this.notify(); return; }
+    if (g.settings.holeCount || g.holes) { this.stitch.error = t("stitch.errors.splitFullLength"); this.notify(); return; }
     let runs: string[][];
     if (junction === undefined) runs = g.edges.map((k) => [k]);
     else if (g.closed)
@@ -2255,7 +2253,7 @@ export class Controller {
       closed: false,
     }));
     try { this.remapHoleOverrides(this.document.shapes.find(s => s.id === g.shapeId)!, [g], groups); }
-    catch (error) { this.stitch.error = String(error); this.notify(); return; }
+    catch (error) { this.stitch.error = errorText(error); this.notify(); return; }
     await this.commit({
       ...this.document,
       stitchTransfers: this.document.stitchTransfers?.flatMap(t => t.masterId === g.id ? groups.map((run,index) => ({ ...t, id:index ? createId() : t.id, masterId:run.id })) : [t]),
@@ -2270,14 +2268,14 @@ export class Controller {
   }
   async deleteStitchSelection() {
     if(this.busy || this.stitchToolPending)return;
-    if(this.stitch.editingHoles){this.message="Select a stitch line before deleting stitching.";this.notify();return;}
+    if(this.stitch.editingHoles){this.message=t("stitch.errors.deleteHoles");this.notify();return;}
     const selected=[...this.stitchSelected];
     this.resetStitchOperation();
     this.stitchSelected=selected.filter(id=>this.stitchGroups.some(g=>g.id===id));
     if(!this.stitchSelected.length){this.notify();return;}
     this.stitch.tool="line";
     try {await this.deleteStitches();await this.applyStitch();}
-    catch(reason){this.stitch.error=String(reason);this.notify();}
+    catch(reason){this.stitch.error=errorText(reason);this.notify();}
   }
   async deleteStitches() {
     if(this.stitch.transferPlacement){this.escapeStitch();return;}
@@ -2309,7 +2307,7 @@ export class Controller {
       this.revision !== source.revision ||
       this.projectEpoch !== source.epoch
     ) {
-      this.fail(Error("Project changed during import; please try again"));
+      this.fail(Error(t("errors.importChanged")));
       return false;
     }
     if (!result.shapes.length) return false;
@@ -2331,7 +2329,7 @@ export class Controller {
       ...(result.stitchGroups?.length ? { stitchGroups: [...(this.document.stitchGroups ?? []), ...result.stitchGroups] } : {}),
       objectTree: [{
         kind: "group", id,
-        name: truncateSvgName(name.trim()) || "Imported SVG",
+        name: truncateSvgName(name.trim()) || t("editor.importedSvg"),
         children: result.tree,
       }, ...this.tree],
     })) return false;
@@ -2372,7 +2370,7 @@ export class Controller {
   private canCommitFromView(document: Doc) {
     const sources = (doc: Doc) => fingerprint({ ...doc, printLayouts: [] });
     if (this.printLayoutActive && sources(document) !== sources(this.document)) {
-      this.fail(Error("Edit source geometry on Model"));
+      this.fail(Error(t("errors.editOnModel")));
       return false;
     }
     return true;
@@ -2396,7 +2394,7 @@ export class Controller {
         this.notify();
         return true;
       } catch (error) {
-        this.stitch.error = String(error);
+        this.stitch.error = errorText(error);
         this.notify();
         return false;
       }
@@ -2411,7 +2409,7 @@ export class Controller {
       await this.transact("commit", validated);
       if (this.pendingDocument === validated) this.pendingDocument = null;
       if (removed.length) {
-        this.message = removed.length === 1 ? removed[0].message : `Unlinked ${removed.length} values from their variables`;
+        this.message = removed.length === 1 ? messageText(removed[0].message) : t("editor.unlinkedValues", { n: removed.length });
         this.notify();
       }
       return true;
@@ -2451,7 +2449,7 @@ export class Controller {
             generation === this.transformGeneration &&
             this.transformTool
           ) {
-            this.transformError = String(e);
+            this.transformError = errorText(e);
             this.notify();
           }
         }
@@ -2471,7 +2469,7 @@ export class Controller {
       return;
     }
     this.polygonSides = Math.max(3, Math.min(100, this.polygonSides + delta));
-    this.message = "Ready";
+    this.message = t("status.ready");
     this.notify();
   }
   setTool(tool: Mode | Tool) {
@@ -2522,7 +2520,7 @@ export class Controller {
       this.lastRectangle = mode;
     if ((variants.circle as readonly string[]).includes(mode))
       this.lastCircle = mode;
-    this.message = "Ready";
+    this.message = t("status.ready");
     this.notify();
   }
   cycle(group: keyof typeof variants, direction = 1) {
@@ -2578,7 +2576,7 @@ export class Controller {
   }
   closePolyline() {
     if (this.pending.length < 3) {
-      this.message = "Place at least three anchors before closing a path";
+      this.message = t("editor.closePath");
       this.notify();
       return;
     }
@@ -2779,7 +2777,7 @@ export class Controller {
     p = this.constrainMeasurement(p);
     if (this.mode === "measurement" && this.pending.length === 1 &&
         distance(p, this.pending[0]) < 1e-9) {
-      this.message = "Choose distinct measurement endpoints";
+      this.message = t("editor.measurementEndpoints");
       this.notify();
       return;
     }
@@ -2792,7 +2790,7 @@ export class Controller {
         this.pending.push(p);
         this.pendingHandles.push(zeroHandles());
       }
-      this.message = "Ready";
+      this.message = t("status.ready");
       this.notify();
       return;
     }
@@ -2807,7 +2805,7 @@ export class Controller {
     } else if (this.pending.length + 1 === pointCount(this.mode))
       this.finish([...this.pending, p]);
     else this.pending = [...this.pending, p];
-    if (this.pending.length) this.message = "Ready";
+    if (this.pending.length) this.message = t("status.ready");
     this.notify();
   }
   get constructionPreview(): Shape | null {
@@ -2982,7 +2980,7 @@ export class Controller {
     if (axis === "edge" && !transform.mirror.line) {
       this.preview = null;
       transform.draft = null;
-      this.transformError = "Choose a straight edge.";
+      this.transformError = t("editor.mirrorEdge");
       this.notify();
       return;
     }
@@ -3057,7 +3055,7 @@ export class Controller {
     const copies = originals.map((s) => ({
       ...transformShape(s, matrix),
       id: ids.get(s.id)!,
-      name: `${s.name} copy`,
+      name: t("editor.copyName", { name: s.name }),
       locked: false,
       stitchParentId: s.stitchParentId ? ids.get(s.stitchParentId) : undefined,
     }));
@@ -3073,7 +3071,7 @@ export class Controller {
         : {
             ...n,
             id: createId(),
-            name: `${n.name} copy`,
+            name: t("editor.copyName", { name: n.name }),
             locked: false,
             children: n.children.map(copyNode),
           };
@@ -3410,7 +3408,7 @@ export class Controller {
     try {
       if (this.toolSelectionError) throw Error(this.toolSelectionError);
       if (run.invalidDistances.size)
-        throw Error("Enter positive, finite distances.");
+        throw Error(t("array.distances"));
       const matrices = arrayPlacements(
         center ? { ...state, cx: center.x, cy: center.y } : state,
         bounds(this.active),
@@ -3423,7 +3421,7 @@ export class Controller {
       this.parse(JSON.stringify(normalized));
       this.preview = normalized;
     } catch (error) {
-      state.error = error instanceof Error ? error.message : String(error);
+      state.error = errorText(error);
     }
     this.notify();
   }
@@ -3445,8 +3443,7 @@ export class Controller {
       this.selected = ids;
       this.notify();
     } else if (this.array) {
-      this.array.error =
-        "Could not apply copies. Review the document and try again.";
+      this.array.error = t("editor.copiesFailed");
       this.notify();
     }
   }
@@ -3467,7 +3464,7 @@ export class Controller {
   pickPathCopy(id: string) {
     const state = this.pathCopy;
     if (!state?.picker || this.busy) return;
-    if (this.isHidden(id) || this.isLocked(id)) { state.error = 'Choose a visible, unlocked object.'; this.notify(); return; }
+    if (this.isHidden(id) || this.isLocked(id)) { state.error = t("editor.selection.visibleUnlockedOne"); this.notify(); return; }
     if (state.picker === 'source') { state.source = id; state.picker = 'path'; }
     else { state.path = id; state.picker = null; }
     this.refreshPathCopy();
@@ -3481,14 +3478,14 @@ export class Controller {
     try {
       const source = this.document.shapes.find(s => s.id === state.source)!;
       const path = this.document.shapes.find(s => s.id === state.path)!;
-      if (this.isHidden(state.source) || this.isLocked(state.source) || this.isHidden(state.path) || this.isLocked(state.path)) throw Error('Choose visible, unlocked objects.');
-      if (!source || !path || source.id === path.id) throw Error('Choose distinct source and path objects.');
-      if (isIndicator(path.kind) || path.kind === 'text' || path.kind === 'measurement' || path.kind === 'compound') throw Error('Choose a single open or closed outline.');
+      if (this.isHidden(state.source) || this.isLocked(state.source) || this.isHidden(state.path) || this.isLocked(state.path)) throw Error(t("editor.selection.visibleUnlocked"));
+      if (!source || !path || source.id === path.id) throw Error(t("pathCopy.distinct"));
+      if (isIndicator(path.kind) || path.kind === 'text' || path.kind === 'measurement' || path.kind === 'compound') throw Error(t("pathCopy.singleOutline"));
       const matrices = pathPlacements(path, state.mode, state.mode === 'spacing' ? state.spacing : state.count, state.rotate, center(source));
       let next = this.document;
       for (const matrix of matrices) next = this.duplicatePlacement(next, new Set([source.id]), matrix);
       this.preview = this.normalizeTree(next);
-    } catch (error) { state.error = error instanceof Error ? error.message : String(error); }
+    } catch (error) { state.error = errorText(error); }
     this.notify();
   }
   get canApplyPathCopy() {
@@ -3501,7 +3498,7 @@ export class Controller {
     const next = this.preview!;
     const ids = this.addedObjectIds(next);
     if (await this.commit(next)) { this.cancel(); this.selected = ids; this.notify(); }
-    else if (this.pathCopy) { this.pathCopy.error = "Could not apply copies. Review the document and try again."; this.notify(); }
+    else if (this.pathCopy) { this.pathCopy.error = t("editor.copiesFailed"); this.notify(); }
   }
   /** The open Trim tool, or Join and the boolean operations, which share its preview and Apply. */
   trim: TrimSession | null = null;
@@ -3511,14 +3508,7 @@ export class Controller {
   get mergeMode() { return !!this.trim?.boolean; }
   get booleanOperation() { return this.trim?.boolean?.operation ?? null; }
   get booleanLabel() {
-    return (
-      {
-        union: "Join",
-        subtract: "Subtract",
-        intersect: "Intersect",
-        exclude: "Exclude",
-      } as const
-    )[this.booleanOperation ?? "union"];
+    return t(`boolean.operations.${this.booleanOperation ?? "union"}`);
   }
   booleanEligible(id: string, allowOpen = false) {
     const shape = this.document.shapes.find((s) => s.id === id);
@@ -3591,8 +3581,8 @@ export class Controller {
     if (!this.booleanEligible(id, run.operation === "union")) {
       run.error =
         run.operation === "union"
-          ? "Choose a visible, unlocked closed outline or joinable path without active stitching."
-          : "Choose a visible, unlocked closed outline without active stitching.";
+          ? t("boolean.pickJoin")
+          : t("boolean.pick");
       this.notify();
       return;
     }
@@ -3627,9 +3617,7 @@ export class Controller {
           this.booleanEligible(id, run.operation === "union"),
         )
       )
-        throw Error(
-          "Choose unlocked closed outlines without active stitching.",
-        );
+        throw Error(t("boolean.outlines"));
       const shapes = ids.map(
         (id) => this.document.shapes.find((s) => s.id === id)!,
       );
@@ -3641,9 +3629,7 @@ export class Controller {
           ? mergeShapes(shapes)
           : booleanShapes(run.operation, shapes);
         if (openJoin && !result)
-          throw Error(
-            "Open paths must form one connected chain of straight paths or curves. Do not mix open and closed outlines.",
-          );
+          throw Error(t("boolean.openChain"));
         run.cache = { key, result };
       }
       const result = run.cache.result;
@@ -3664,7 +3650,7 @@ export class Controller {
       this.preview = trim.draft;
     } catch (error) {
       run.error =
-        error instanceof Error ? error.message : String(error);
+        errorText(error);
     }
     this.notify();
   }
@@ -3838,7 +3824,7 @@ export class Controller {
     await this.commitSegments({
       ...document,
       shapes: document.shapes.map(s => copies.has(s.id)
-        ? { ...moveShape(s, 10, 10), name: `${s.name} copy`, locked: false, stitchParentId: undefined, stitchOnly: undefined }
+        ? { ...moveShape(s, 10, 10), name: t("editor.copyName", { name: s.name }), locked: false, stitchParentId: undefined, stitchOnly: undefined }
         : s),
     }, ids);
   }
@@ -3917,7 +3903,7 @@ export class Controller {
                     objectId: s.id,
                     bounds: bounds([s]),
                     alignment:
-                      axis === "x" ? "Vertical center" : "Horizontal center",
+                      axis === "x" ? "verticalCenter" : "horizontalCenter",
                   }))
                 : [];
           }
@@ -4138,7 +4124,7 @@ export class Controller {
     const first = fromSelection ? siblings.findIndex(n => selected.has(n.id) ||
       (n.kind === "group" && [...selected].some(x => !!findObjectNode(n.children, x)))) : 0;
     tree = fromSelection ? take(tree) : tree;
-    const group: ObjectNode = { kind: "group", id, name: "Group", children: picked };
+    const group: ObjectNode = { kind: "group", id, name: t("editor.groupName"), children: picked };
     function insert(nodes: ObjectNode[], current: string | null): ObjectNode[] {
       if (current === parent) return [...nodes.slice(0, Math.max(0, first)), group, ...nodes.slice(Math.max(0, first))];
       return nodes.map(n => n.kind === "group" ? { ...n, children: insert(n.children, n.id) } : n);
@@ -4289,7 +4275,7 @@ export class Controller {
     return this.smartGuides
       .map(
         (g) =>
-          `${g.alignment} · ${this.document.shapes.find((s) => s.id === g.objectId)?.name ?? "Object"}`,
+          t("snap.guideLabel", { alignment: snapLabel(g.alignment), object: this.document.shapes.find((s) => s.id === g.objectId)?.name ?? t("snap.object") }),
       )
       .join(" / ");
   }
@@ -4334,22 +4320,19 @@ export class Controller {
         const start = axis === "x" ? box.x : box.y;
         const size = axis === "x" ? box.width : box.height;
         const near = (value: number) => Math.abs(coordinate - value) < 1e-8;
-        const alignment = near(start + size / 2)
+        const alignment: GuideAlignment = near(start + size / 2)
           ? axis === "x"
-            ? "Vertical center"
-            : "Horizontal center"
+            ? "verticalCenter"
+            : "horizontalCenter"
           : near(start)
             ? axis === "x"
-              ? "Left edge"
-              : "Top edge"
+              ? "leftEdge"
+              : "topEdge"
             : near(start + size)
               ? axis === "x"
-                ? "Right edge"
-                : "Bottom edge"
-              : nearest.candidate.kind === "vertex"
-                ? "Endpoint / vertex"
-                : nearest.candidate.kind[0].toUpperCase() +
-                  nearest.candidate.kind.slice(1);
+                ? "rightEdge"
+                : "bottomEdge"
+              : nearest.candidate.kind;
         this.smartGuides = [
           {
             axis,
@@ -4468,7 +4451,7 @@ export class Controller {
           trim.draft = next;
           this.preview = next;
           this.transformError = "";
-        } catch (error) { this.transformError = String(error); }
+        } catch (error) { this.transformError = errorText(error); }
       }
       this.notify();
       return;
@@ -4846,7 +4829,7 @@ export class Controller {
             dx * Math.sin(orientation) +
             dy * Math.cos(orientation),
         };
-        this.message = `Move ${this.formatLength(this.transformValues.x)}, ${this.formatLength(this.transformValues.y)} ${this.unitSymbol}`;
+        this.message = t("editor.move", { x: this.formatLength(this.transformValues.x), y: this.formatLength(this.transformValues.y), unit: this.unitSymbol });
         this.smartGuides = g.axis ? [] : targetGuides;
         this.snapTarget = g.axis ? null : target;
         this.snapKind = g.axis ? null : targetKind;
@@ -4903,7 +4886,8 @@ export class Controller {
           ...this.transformValues,
           angle: angle + (g.baseValues?.angle ?? 0),
         };
-        this.message = `Rotation ${angle.toFixed(1)}°`;
+        this.gestureReadout = t("editor.degrees", { angle: angle.toFixed(1) });
+        this.message = t("editor.rotation", { angle: this.gestureReadout });
         document = {
           ...g.original,
           shapes: g.original.shapes.map((s) =>
@@ -4957,7 +4941,8 @@ export class Controller {
           distance(g.start, raw) * this.zoom < 2 && !alt
             ? original
             : setCornerTreatment(original, index, value, chamfer, alt);
-        this.message = `Corner ${chamfer ? "setback" : "radius"} ${this.formatLength(chamfer ? next.cornerChamfers?.[index] ?? 0 : cornerRadii(next)[index])} ${this.unitSymbol}${alt ? " (all corners)" : ""}`;
+        this.message = t(`editor.corner.${chamfer ? "setback" : "radius"}${alt ? "All" : ""}`, { value: `${this.formatLength(chamfer ? next.cornerChamfers?.[index] ?? 0 : cornerRadii(next)[index])} ${this.unitSymbol}` });
+        this.gestureReadout = this.message;
         document = {
           ...g.original,
           shapes: g.original.shapes.map((s) =>
@@ -5016,7 +5001,7 @@ export class Controller {
         }
         if (!g.handleSide) {
           const origin = applyMatrix(shapeMatrix(original), original.points[g.vertex!]);
-          this.message = `Move ${this.formatLength(g.end.x - origin.x)}, ${this.formatLength(g.end.y - origin.y)} ${this.unitSymbol}`;
+          this.message = t("editor.move", { x: this.formatLength(g.end.x - origin.x), y: this.formatLength(g.end.y - origin.y), unit: this.unitSymbol });
         }
         const local = applyMatrix(inverse(shapeMatrix(original)), g.end);
         const closed =
@@ -5258,7 +5243,7 @@ export class Controller {
       if (this.mode === "control-curve")
         shape.handles = this.pendingHandles.slice(0, points.length);
       shape.id = createId();
-      shape.name = `${isCurveMode(this.mode) || isIndicator(this.mode) ? labels[this.mode] : shape.kind[0].toUpperCase() + shape.kind.slice(1)} ${this.document.shapes.length + 1}`;
+      shape.name = t("editor.objectName", { kind: isCurveMode(this.mode) || isIndicator(this.mode) ? modeLabel(this.mode) : t(`objectNames.${shape.kind}`), n: this.document.shapes.length + 1 });
       const linked = this.linkConstruction(shape);
       const next = {
         ...this.document,
@@ -5279,7 +5264,7 @@ export class Controller {
           this.selected = [shape.id];
         const failed = this.notLinked;
         this.notLinked = null;
-        this.message = failed ? `Could not link ${failed.join(", ")} to variables: the value was used once` : "Ready";
+        this.message = failed ? t("editor.notLinked", { properties: failed.map((key) => t(`construction.fields.${key}`)).join(", ") }) : t("status.ready");
         this.notify();
       });
     } catch (e) {
@@ -5385,7 +5370,7 @@ export class Controller {
       property === "rotation" ? sizes.includes(b.property) : sizes.includes(property) && b.property === "rotation");
     if (linking && this.linksEnabled && conflict) {
       linking = false;
-      this.message = `A curve cannot link both its ${property === "rotation" ? "size" : property} and rotation: used ${formulaReferences(formula!).map((n) => `{${n}}`).join(", ")} once`;
+      this.message = t(property === "rotation" ? "editor.curveLinkSize" : `editor.curveLink.${property as "width" | "height"}`, { references: formulaReferences(formula!).map((n) => `{${n}}`).join(", ") });
       this.notify();
     }
     const linked = withBinding(
@@ -5410,18 +5395,18 @@ export class Controller {
    * Returns a message instead of applying a change that a linked object cannot take.
    */
   async updateVariables(change: (doc: Doc) => Doc): Promise<string | null> {
-    if (!this.canEditVariables) return "Apply or cancel the active tool to edit variables";
+    if (!this.canEditVariables) return t("variables.toolActive");
     const changed = change(this.variableDocument);
     const { errors } = resolveVariables(changed.variables);
     if (errors.size) {
       const [id, message] = [...errors][0];
-      return `${changed.variables?.find((v) => v.id === id)?.name ?? "Variable"}: ${message}`;
+      return t("variables.problem", { name: changed.variables?.find((v) => v.id === id)?.name ?? t("variables.variable"), problem: messageText(message) });
     }
     const { doc, problems } = recompute(changed, (id) => this.isLocked(id));
-    if (problems.length) return problems[0].message;
+    if (problems.length) return messageText(problems[0].message);
     let failed: string | null = null;
     await this.applyPropertyDocument(() => doc, (error) => {
-      failed = error instanceof Error ? error.message : String(error);
+      failed = errorText(error);
     });
     return failed;
   }
@@ -5432,19 +5417,19 @@ export class Controller {
    */
   stageVariables(change: (doc: Doc) => Doc): string | null {
     const session = this.propertySession;
-    if (!session || !this.canEditVariables) return "Apply or cancel the active tool to edit variables";
+    if (!session || !this.canEditVariables) return t("variables.toolActive");
     const changed = change(session.next);
     const { errors } = resolveVariables(changed.variables);
     if (errors.size) {
       const [id, message] = [...errors][0];
-      return `${changed.variables?.find((v) => v.id === id)?.name ?? "Variable"}: ${message}`;
+      return t("variables.problem", { name: changed.variables?.find((v) => v.id === id)?.name ?? t("variables.variable"), problem: messageText(message) });
     }
     const { doc, problems } = recompute(changed, (id) => this.isLocked(id));
-    if (problems.length) return problems[0].message;
+    if (problems.length) return messageText(problems[0].message);
     try {
       session.next = this.parse(JSON.stringify(this.syncTextBoxes(doc)));
     } catch (error) {
-      return error instanceof Error ? error.message : String(error);
+      return errorText(error);
     }
     return null;
   }
@@ -5538,7 +5523,7 @@ export class Controller {
       await navigator.clipboard.writeText(text);
     } catch {
       this.stylingClipboardFallback = true;
-      this.message = "Styling copied in this editor; system clipboard unavailable";
+      this.message = t("editor.stylingCopiedLocally");
       this.notify();
     }
   }
@@ -5552,7 +5537,7 @@ export class Controller {
       const payload = JSON.parse(text ?? this.copiedStyling!);
       if (!this.canStyle || revision !== this.revision || ids.join() !== this.selected.join()) return;
       if (payload?.format !== "leather-pattern-designer-styling") {
-        this.message = "No copied styling available"; this.notify(); return;
+        this.message = t("editor.noStyling"); this.notify(); return;
       }
       if (payload.version !== 1 || !/^#[0-9a-f]{6}$/i.test(payload.fillColor) ||
           typeof payload.fillOpacity !== "number" || !Number.isFinite(payload.fillOpacity) ||
@@ -5637,7 +5622,7 @@ export class Controller {
       const groupIds = new Map((source.stitchGroups ?? []).map(g => [g.id, createId()]));
       const copies = source.shapes.map(s => ({
         ...moveShape(s, anchor.x - payload.anchor.x, anchor.y - payload.anchor.y),
-        id: ids.get(s.id)!, name: `${s.name} copy`, locked: false,stitchParentId:s.stitchParentId ? ids.get(s.stitchParentId) : undefined,
+        id: ids.get(s.id)!, name: t("editor.copyName", { name: s.name }), locked: false,stitchParentId:s.stitchParentId ? ids.get(s.stitchParentId) : undefined,
       }));
       const remap = (nodes: ObjectNode[]): ObjectNode[] => nodes.map(n => n.kind === "object"
         ? { ...n, id: ids.get(n.id)! } : { ...n, id: createId(), locked: false, children: remap(n.children) });
@@ -5668,12 +5653,12 @@ export class Controller {
     const data=copyStitchData(this.document,initialIds,true);
     const originals=[...this.document.shapes.filter(s=>initialIds.has(s.id) || !!s.stitchParentId && initialIds.has(s.stitchParentId)),...data.shapes];
     const ids=new Map(originals.map(s=>[s.id,createId()]));
-    const copies=originals.map(s=>({...moveShape(s,10,10),id:ids.get(s.id)!,name:`${s.name} copy`,locked:false,stitchParentId:s.stitchParentId ? ids.get(s.stitchParentId) : undefined}));
+    const copies=originals.map(s=>({...moveShape(s,10,10),id:ids.get(s.id)!,name: t("editor.copyName", { name: s.name }),locked:false,stitchParentId:s.stitchParentId ? ids.get(s.stitchParentId) : undefined}));
     if(!copies.length && !this.selectedGroups.length)return;
     const chosen = new Set([...this.selectedGroups, ...this.selected,...originals.filter(s=>s.stitchParentId).map(s=>s.id)]);
     function copyNode(n: ObjectNode): ObjectNode {
       return n.kind === "object" ? { ...n, id: ids.get(n.id)! } :
-        { ...n, id: createId(), name: `${n.name} copy`, locked: false, children: n.children.map(copyNode) };
+        { ...n, id: createId(), name: t("editor.copyName", { name: n.name }), locked: false, children: n.children.map(copyNode) };
     }
     function duplicateNodes(nodes: ObjectNode[]): ObjectNode[] {
       return nodes.flatMap(n => chosen.has(n.id) ? [copyNode(n), n] :
@@ -5750,7 +5735,7 @@ export class Controller {
   confirmReplace() {
     return (
       !this.dirty ||
-      confirm("You have unsaved changes. Continue without saving?")
+      confirm(t("editor.unsavedChanges"))
     );
   }
   /** A desktop save that stopped before writing; the UI asks how to continue. */
@@ -5773,7 +5758,7 @@ export class Controller {
       this.files.exportLocation = null;
       this.clearFileWarnings();
       this.collapsedGroups.clear(); this.selectedGroups = []; this.panelRevision++;
-      this.name = "Untitled.leather";
+      this.name = `${t("editor.untitled")}.leather`;
       this.savedBaseline = fingerprint(this.document);
       this.dirty = false;
       this.notify();
@@ -5904,9 +5889,9 @@ export class Controller {
       this.savedBaseline = fingerprint(doc);
       this.updateDirty();
       if (result.outcome === "saved") {
-        this.message = "Project saved";
+        this.message = t("editor.saved");
       } else {
-        this.message = `Download started: ${result.name}. Keep this file; use Open to edit it again.`;
+        this.message = t("editor.downloadStarted", { name: result.name });
       }
       this.notify();
     } catch (e) {

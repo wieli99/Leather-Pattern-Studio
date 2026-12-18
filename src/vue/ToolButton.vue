@@ -12,8 +12,8 @@ import {
 } from "reka-ui";
 import { editor as defaultEditor } from "../editor/instance";
 import type { Controller } from "../editor/controller";
-import { variants, labels, type Mode } from "../editor/construction";
-import type { tools } from "./tools";
+import { variants, modeLabel, type Mode } from "../editor/construction";
+import { railToolLabel, type tools } from "./tools";
 import { useEditor } from "./useEditor";
 import ModeIcon from "./ModeIcon.vue";
 const props = defineProps<{ tool: (typeof tools)[number]; controller?: Controller }>(),
@@ -94,8 +94,8 @@ onUnmounted(release);
         <RailButton
           :shortcut="tool.key + (group ? ' ▾' : '')"
           :disabled="!e.ready"
-          :title="tool.key ? `${tool.label} (${tool.key})` : tool.label"
-          :aria-label="tool.key ? `${tool.label} (${tool.key})` : tool.label"
+          :title="$t('favorites.withShortcut', { tool: railToolLabel(tool.id), key: tool.key })"
+          :aria-label="$t('favorites.withShortcut', { tool: railToolLabel(tool.id), key: tool.key })"
           :aria-pressed="active"
           :aria-keyshortcuts="tool.key.toLowerCase()"
           @pointerdown.capture="down"
@@ -116,7 +116,7 @@ onUnmounted(release);
           side="right"
           align="start"
           :side-offset="6"
-          :aria-label="`${tool.label} variants`"
+          :aria-label="$t('tools.variants', { tool: railToolLabel(tool.id) })"
           aria-labelledby=""
         >
           <DropdownMenuRadioGroup
@@ -131,7 +131,7 @@ onUnmounted(release);
             >
               <button>
                 <ModeIcon :mode="mode" />
-                {{ labels[mode] }}
+                {{ modeLabel(mode) }}
               </button>
             </DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>

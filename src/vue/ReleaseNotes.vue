@@ -38,13 +38,17 @@ defineExpose({ open });
 onMounted(() => { if (props.announce && shouldAnnounce(appVersion, exact)) open(); });
 </script>
 <template>
-  <button v-if="!headless" class="app-version" :aria-label="`What's new in v${appVersion}`" title="What's new in this version" aria-haspopup="dialog" @click="open">v{{ appVersion }}</button>
+  <button v-if="!headless" class="app-version" :aria-label="$t('releaseNotes.buttonLabel', { version: appVersion })" :title="$t('releaseNotes.buttonTitle')" aria-haspopup="dialog" @click="open">v{{ appVersion }}</button>
   <dialog ref="dialog" class="release-notes" :aria-labelledby="titleId" @close="isOpen = false">
-    <h2 :id="titleId" tabindex="-1" autofocus>What's new <span>v{{ appVersion }}<template v-if="notes && exact && notes.date"> · <time :datetime="notes.date">{{ formatReleaseDate(notes.date) }}</time></template></span></h2>
-    <p v-if="!notes" class="release-note">No release notes are bundled with this build.</p>
+    <h2 :id="titleId" tabindex="-1" autofocus>{{ $t("releaseNotes.title") }} <span>v{{ appVersion }}<template v-if="notes && exact && notes.date"> · <time :datetime="notes.date">{{ formatReleaseDate(notes.date) }}</time></template></span></h2>
+    <p v-if="!notes" class="release-note">{{ $t("releaseNotes.none") }}</p>
     <template v-else>
       <p v-if="!exact" class="release-note">
-        This build's changes are not in the changelog yet. Latest notes: version {{ notes.version }}<template v-if="notes.date">, released <time :datetime="notes.date">{{ formatReleaseDate(notes.date) }}</time></template>.
+        <i18n-t v-if="notes.date" keypath="releaseNotes.notInChangelogDated" scope="global">
+          <template #version>{{ notes.version }}</template>
+          <template #date><time :datetime="notes.date">{{ formatReleaseDate(notes.date) }}</time></template>
+        </i18n-t>
+        <template v-else>{{ $t("releaseNotes.notInChangelog", { version: notes.version }) }}</template>
       </p>
       <ul class="release-changes">
         <li v-for="(change, index) in notes.changes.slice(0, shown)" :key="index">
@@ -54,7 +58,7 @@ onMounted(() => { if (props.announce && shouldAnnounce(appVersion, exact)) open(
             <img :src="imageUrl(change.image)" :alt="change.image.alt" :style="shotStyle(change.image.focus)" />
           </span>
         </li>
-        <li v-if="more" class="release-more">And {{ more }} more {{ more === 1 ? "change" : "changes" }} in the full changelog.</li>
+        <li v-if="more" class="release-more">{{ $t("releaseNotes.more", { n: more }, more) }}</li>
       </ul>
       <p v-if="exact && notes.format" class="release-format">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4M9 12h6M9 16h6" /></svg>
@@ -62,8 +66,8 @@ onMounted(() => { if (props.announce && shouldAnnounce(appVersion, exact)) open(
       </p>
     </template>
     <div class="release-actions">
-      <button @click="dialog?.close()">Close</button>
-      <button title="Opens the changelog on GitHub in a new tab" @click="openExternal(changelogLink(notes))">Full changelog on GitHub</button>
+      <button @click="dialog?.close()">{{ $t("common.close") }}</button>
+      <button :title="$t('releaseNotes.fullChangelogTitle')" @click="openExternal(changelogLink(notes))">{{ $t("releaseNotes.fullChangelog") }}</button>
     </div>
   </dialog>
 </template>

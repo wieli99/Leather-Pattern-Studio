@@ -23,6 +23,7 @@ import { detectSvgStitches } from "../model/detectSvgStitches";
 import ModeIcon from "./ModeIcon.vue";
 import RailButton from "./RailButton.vue";
 import { useEditor } from "./useEditor";
+import { t, errorText, messageText } from "../i18n";
 
 const e = useEditor();
 const picker = ref<HTMLInputElement>();
@@ -43,7 +44,7 @@ const snapshot = () => ({
   epoch: editor.projectEpoch,
 });
 let source = snapshot();
-const detectedRuns = computed(() => result.value && detectSvgStitches(result.value.shapes, result.value.tree, result.value.stitchExcludedIds));
+const detectedRuns = computed(() => result.value && detectSvgStitches(result.value.shapes, result.value.tree, result.value.stitchExcludedIds, t("objectNames.detectedStitching")));
 const detection = computed(() => detect.value && mode.value === "editable" ? detectedRuns.value : undefined);
 const highlighted = computed(
   () => new Set(detection.value?.runs.flatMap((run) => run.sourceIds) ?? []),
@@ -77,7 +78,7 @@ function checkSource() {
     source.epoch !== editor.projectEpoch
   ) {
     stale.value = true;
-    throw Error("Project changed during import. Cancel and try again.");
+    throw Error(t("imageImport.errors.changed"));
   }
   if (
     !editor.ready ||
@@ -86,13 +87,13 @@ function checkSource() {
     editor.pendingDocument ||
     editor.fileBusy
   )
-    throw Error("Finish the current operation on Model and try again.");
+    throw Error(t("imageImport.errors.busy"));
 }
 async function importImage(file: File) {
   const image = await decodeImageFile(file);
   checkSource();
   if (!(await editor.insertImage(image)))
-    throw Error(editor.message || "Could not import image.");
+    throw Error(editor.message || t("imageImport.errors.image"));
 }
 async function read(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -114,11 +115,10 @@ async function read(event: Event) {
     conversionError.value = "";
     importError.value = "";
     try {
-      if (file.size > 10 * 1024 * 1024) throw Error("SVG exceeds 10 MiB");
+      if (file.size > 10 * 1024 * 1024) throw Error(t("svgImport.errors.fileSize"));
       result.value = parseVectorSvg(await readSvgText(file));
     } catch (error) {
-      conversionError.value =
-        error instanceof Error ? error.message : String(error);
+      conversionError.value = errorText(error);
     }
     checkSource();
     reviewOpen.value = true;
@@ -157,11 +157,11 @@ async function insert() {
           source,
         ))
       )
-        throw Error(editor.message || "Could not import editable SVG.");
+        throw Error(editor.message || t("imageImport.errors.svg"));
     }
     reviewOpen.value = false;
   } catch (error) {
-    importError.value = error instanceof Error ? error.message : String(error);
+    importError.value = errorText(error);
   } finally {
     submitting.value = false;
   }
@@ -171,15 +171,15 @@ async function insert() {
 <template>
   <input
     ref="picker"
-    aria-label="Image file"
+    :aria-label="$t('imageImport.file')"
     type="file"
     accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg"
     hidden
     @change="read"
   />
   <RailButton
-    title="Import image"
-    aria-label="Import image"
+    :title="$t('imageImport.button')"
+    :aria-label="$t('imageImport.button')"
     :disabled="!e.ready || e.busy || e.fileBusy || reading || submitting"
     @click="
       trigger = $event.currentTarget as HTMLElement;
@@ -196,11 +196,11 @@ async function insert() {
         @close-auto-focus="restoreFocus"
         @interact-outside.prevent
       >
-        <DialogTitle>Import SVG</DialogTitle>
+        <DialogTitle>{{ $t("imageImport.title") }}</DialogTitle>
         <DialogDescription>{{ svgFile?.name }}</DialogDescription>
         <form @submit.prevent="insert">
           <fieldset :disabled="submitting" class="import-modes">
-            <legend>Import mode</legend>
+            <legend>{{ $t("imageImport.mode") }}</legend>
             <label
               ><input
                 v-model="mode"
@@ -208,7 +208,7 @@ async function insert() {
                 value="editable"
                 @change="!stale && (importError = '')"
               />
-              Convert to editable geometry</label
+              {{ $t("imageImport.editable") }}</label
             >
             <label
               ><input
@@ -217,44 +217,40 @@ async function insert() {
                 value="image"
                 @change="!stale && (importError = '')"
               />
-              Import as image</label
+              {{ $t("imageImport.asImage") }}</label
             >
           </fieldset>
           <template v-if="mode === 'editable'">
             <p v-if="conversionError" role="alert">{{ conversionError }}</p>
             <template v-if="result">
               <p v-if="result.shapes.length">
-                Artwork: {{ result.bounds.width.toFixed(2) }} ×
-                {{ result.bounds.height.toFixed(2) }} mm. SVG page:
-                {{ result.width.toFixed(2) }} ×
-                {{ result.height.toFixed(2) }} mm.
+                {{ $t("imageImport.sizes", { width: result.bounds.width.toFixed(2), height: result.bounds.height.toFixed(2), pageWidth: result.width.toFixed(2), pageHeight: result.height.toFixed(2) }) }}
               </p>
-              <p v-else>No supported geometry to import.</p>
+              <p v-else>{{ $t("imageImport.empty") }}</p>
               <label v-if="result.shapes.length"
                 ><input
                   v-model="detect"
                   type="checkbox"
                   :disabled="submitting"
                 />
-                Detect stitching lines</label
+                {{ $t("imageImport.detect") }}</label
               >
               <p v-if="detection" aria-live="polite">
                 {{
-                  detection.warning ??
-                  `${detection.runs.length} stitching lines detected · ${holeCount} holes`
+                  detection.warning
+                    ? messageText(detection.warning)
+                    : $t("imageImport.detected", { lines: $t("imageImport.lines", { n: detection.runs.length }, detection.runs.length), holes: $t("stitch.holeCount", { n: holeCount }, holeCount) })
                 }}
               </p>
               <p v-if="detection?.runs.length">
-                DXF export puts converted stitching on the Stitch holes layer.
-                Turn off Detect stitching lines to keep the original marks as
-                cut outlines.
+                {{ $t("imageImport.dxfNote") }}
               </p>
               <svg
                 v-if="result.shapes.length"
                 class="vector-preview"
                 :viewBox="previewBox"
                 role="img"
-                aria-label="Imported geometry preview"
+                :aria-label="$t('imageImport.preview')"
               >
                 <path
                   v-for="shape in result.shapes"
@@ -304,7 +300,7 @@ async function insert() {
                   vector-effect="non-scaling-stroke"
                 />
               </svg>
-              <ul v-if="result.warnings.length" aria-label="Import warnings">
+              <ul v-if="result.warnings.length" :aria-label="$t('imageImport.warnings')">
                 <li v-for="warning in result.warnings" :key="warning">
                   {{ warning }}
                 </li>
@@ -314,7 +310,7 @@ async function insert() {
           <p v-if="importError" role="alert">{{ importError }}</p>
           <div class="actions">
             <DialogClose type="button" :disabled="submitting"
-              >Cancel</DialogClose
+              >{{ $t("common.cancel") }}</DialogClose
             >
             <button
               type="submit"
@@ -326,7 +322,7 @@ async function insert() {
                 (mode === 'editable' && !result?.shapes.length)
               "
             >
-              Import
+              {{ $t("imageImport.import") }}
             </button>
           </div>
         </form>

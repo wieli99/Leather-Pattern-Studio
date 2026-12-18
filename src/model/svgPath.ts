@@ -1,5 +1,6 @@
 import type { Point } from "./project";
 import type { Cubic } from "./curves";
+import { ModelError } from "./message";
 export type SvgContour = { curves: Cubic[]; closed: boolean };
 const add = (a: Point, b: Point): Point => ({ x: a.x + b.x, y: a.y + b.y });
 const scale = (p: Point, n: number): Point => ({ x: p.x * n, y: p.y * n });
@@ -58,7 +59,7 @@ export function svgArc(
   );
   const count = Math.max(1, Math.ceil(Math.abs(span) / step));
   if (!Number.isFinite(count) || count > 100000)
-    throw Error("SVG exceeds geometry limits");
+    throw new ModelError("errors.svg.limits");
   const at = (t: number): Point => ({
     x: center.x + c * rx * Math.cos(t) - s * ry * Math.sin(t),
     y: center.y + s * rx * Math.cos(t) + c * ry * Math.sin(t),
@@ -114,7 +115,7 @@ export function parseSvgPath(data: string, worldScale = 1): SvgContour[] {
   const curve = (c: Cubic) => {
     if (!contour) throw Error("SVG path must begin with moveto");
     current = c[3];
-    if (++curveCount > 100000) throw Error("SVG exceeds geometry limits");
+    if (++curveCount > 100000) throw new ModelError("errors.svg.limits");
     if (c.some(point => point.x !== current.x || point.y !== current.y))
       contour.curves.push(c);
   };

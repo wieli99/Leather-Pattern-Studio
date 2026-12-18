@@ -1,6 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { parseProject, type Doc } from "../model/project";
 import { saveArtifact } from "../platform";
+import { t } from "../i18n";
+
+/** Parses a project the user opens, naming shapes migrated from version 1 in the interface language. */
+export const parseOpenedProject = (text: string) =>
+  parseProject(text, { legacyPieceName: t("objectNames.legacyPiece") });
 export type Recovery = { document: Doc; name: string; time: number; collapsedGroupIds?: string[] };
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -63,7 +68,7 @@ export class ProjectFiles {
     this.location = token;
   }
   private opened([text, name, token]: [string, string, number]): OpenedFile {
-    const document = parseProject(text);
+    const document = parseOpenedProject(text);
     this.bind(token);
     return { document, name, collapsedGroupIds: projectCollapsedGroups(text) };
   }
@@ -93,7 +98,7 @@ export class ProjectFiles {
   }
   /** Reads the bound desktop file again. */
   async reload(): Promise<OpenedFile> {
-    if (!this.nativeFile) throw Error("The project is not linked to a file");
+    if (!this.nativeFile) throw Error(t("files.notLinked"));
     return this.opened(await invoke<[string, string, number]>("reload_project", { token: this.handle }));
   }
   async diskState(): Promise<DiskState | null> {
@@ -102,7 +107,7 @@ export class ProjectFiles {
   }
   /** Saves a new file named `name` beside the bound desktop file, keeping both versions. */
   async saveCopy(document: Doc, name: string, collapsedGroupIds: string[] = []): Promise<SaveResult> {
-    if (!this.nativeFile) throw Error("The project is not linked to a file");
+    if (!this.nativeFile) throw Error(t("files.notLinked"));
     const reply = await invoke<NativeSaveReply>("save_project_copy", { text: projectText(document, collapsedGroupIds), name, token: this.handle });
     return this.saved(reply, name);
   }
@@ -116,15 +121,15 @@ export class ProjectFiles {
         const [h] = await (window as any).showOpenFilePicker({
           types: [
             {
-              description: "Leather project",
+              description: t("files.type"),
               accept: { "application/json": [".leather", ".json"] },
             },
           ],
         });
         const f = await h.getFile();
-        if (f.size > 1e7) throw Error("Project exceeds 10 MB");
+        if (f.size > 1e7) throw Error(t("model.errors.project.tooLarge"));
         const text = await f.text();
-        const document = parseProject(text);
+        const document = parseOpenedProject(text);
         const collapsedGroupIds = projectCollapsedGroups(text);
         this.handle = h;
         return { document, name: f.name, collapsedGroupIds };
@@ -145,9 +150,9 @@ export class ProjectFiles {
             resolve(undefined);
             return;
           }
-          if (f.size > 1e7) throw Error("Project exceeds 10 MB");
+          if (f.size > 1e7) throw Error(t("model.errors.project.tooLarge"));
           const text = await f.text();
-          const document = parseProject(text);
+          const document = parseOpenedProject(text);
           const collapsedGroupIds = projectCollapsedGroups(text);
           this.handle = null;
           resolve({ document, name: f.name, collapsedGroupIds });
@@ -184,7 +189,7 @@ export class ProjectFiles {
             suggestedName: name,
             types: [
               {
-                description: "Leather project",
+                description: t("files.type"),
                 accept: { "application/json": [".leather", ".json"] },
               },
             ],
@@ -215,8 +220,8 @@ export class ProjectFiles {
 export function conflictCopyName(name: string, time: Date): string {
   const two = (n: number) => String(n).padStart(2, "0");
   const stamp = `${time.getFullYear()}-${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}.${two(time.getMinutes())}.${two(time.getSeconds())}`;
-  const base = name.replace(/\.leather(?:\.json)?$|\.json$/i, "") || "Untitled";
-  return `${base} (conflict ${stamp}).leather`;
+  const base = name.replace(/\.leather(?:\.json)?$|\.json$/i, "") || t("editor.untitled");
+  return `${t("files.conflictName", { name: base, time: stamp })}.leather`;
 }
 
 function projectText(document: Doc, collapsedGroupIds: string[]) {

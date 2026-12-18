@@ -43,28 +43,16 @@ const squareSelection = computed(() => e.value.active.some(s => s.kind === "size
     <ToolPopover
       v-if="e.array"
       class="array-options"
-      :heading="e.array.kind === 'rectangular' ? 'Rectangular Array' : 'Radial Array'"
+      :heading="e.array.kind === 'rectangular' ? $t('array.rectangular') : $t('array.radial')"
       :apply-disabled="!e.canApplyArray"
-      :aria-label="
-        e.array.kind === 'rectangular'
-          ? 'Rectangular Array settings'
-          : 'Radial Array settings'
-      "
+      :aria-label="$t('popover.settings', { tool: e.array.kind === 'rectangular' ? $t('array.rectangular') : $t('array.radial') })"
       :apply="() => editor.applyArray()"
       :cancel="cancel"
       :back="() => editor.cancelArrayPoint()"
     >
       <ToolObjectPicker />
       <hr />
-      <small>{{
-        e.arrayStage === "review"
-          ? "Review the array. Enter or right click applies."
-          : e.arrayStage === "center"
-            ? "Select center point."
-            : "Select " +
-              (e.arrayStage === "endpoint1" ? "endpoint 1" : "endpoint 2") +
-              ". X/Y constrains direction."
-      }}</small>
+      <small>{{ $t(`array.stage.${e.arrayStage}`) }}</small>
       <template v-if="e.array.kind === 'rectangular'">
         <button
           :disabled="e.objectPicker || e.arrayStage !== 'review'"
@@ -73,7 +61,7 @@ const squareSelection = computed(() => e.value.active.some(s => s.kind === "size
             focusModelCanvas();
           "
         >
-          Select endpoint 1
+          {{ $t("array.pickEndpoint1") }}
         </button>
         <button
           :disabled="e.objectPicker || e.arrayStage !== 'review'"
@@ -82,18 +70,18 @@ const squareSelection = computed(() => e.value.active.some(s => s.kind === "size
             focusModelCanvas();
           "
         >
-          Select endpoint 2
+          {{ $t("array.pickEndpoint2") }}
         </button>
-        <ToolField label="Mode"><select
-            aria-label="Mode"
+        <ToolField :label="$t('array.mode')"><select
+            :aria-label="$t('array.mode')"
             :value="e.array.extent ? 'extent' : 'spacing'"
             @change="editor.setArrayExtent(($event.target as HTMLSelectElement).value === 'extent')"
           >
-            <option value="extent">Extent</option>
-            <option value="spacing">Spacing</option>
+            <option value="extent">{{ $t("array.modes.extent") }}</option>
+            <option value="spacing">{{ $t("array.modes.spacing") }}</option>
           </select></ToolField>
         <ToolFieldPair v-slot="{ field }" hint="array"
-          :fields="([['vector1', `Distance 1 (${e.unitSymbol})`], ['vector2', `Distance 2 (${e.unitSymbol})`]] as const)">
+          :fields="([['vector1', $t('array.distance1', { unit: e.unitSymbol })], ['vector2', $t('array.distance2', { unit: e.unitSymbol })]] as const)">
           <LengthInput
             :step="1"
             :min="0.01"
@@ -102,7 +90,7 @@ const squareSelection = computed(() => e.value.active.some(s => s.kind === "size
             @commit="editor.setArrayDistance(field, $event)"
           />
         </ToolFieldPair>
-        <ToolFieldPair v-slot="{ field }" hint="array" :fields="([['columns', 'Number'], ['rows', 'Repeat']] as const)">
+        <ToolFieldPair v-slot="{ field }" hint="array" :fields="([['columns', $t('array.number')], ['rows', $t('array.repeat')]] as const)">
           <LengthInput
             scalar
             integer
@@ -123,85 +111,85 @@ const squareSelection = computed(() => e.value.active.some(s => s.kind === "size
             focusModelCanvas();
           "
         >
-          Select center point
+          {{ $t("array.pickCenter") }}
         </button>
-        <ToolField label="Mode"><select
-            aria-label="Mode"
+        <ToolField :label="$t('array.mode')"><select
+            :aria-label="$t('array.mode')"
             :value="e.array.step ? 'spacing' : 'total'"
             @change="editor.setArrayDistribution(($event.target as HTMLSelectElement).value === 'spacing')"
           >
-            <option value="total">Total</option>
-            <option value="spacing">Spacing</option>
+            <option value="total">{{ $t("array.modes.total") }}</option>
+            <option value="spacing">{{ $t("array.modes.angleSpacing") }}</option>
           </select></ToolField>
-        <ToolFieldPair v-slot="{ field }" hint="array" :fields="([['angle', 'Degrees'], ['count', 'Number']] as const)">
+        <ToolFieldPair v-slot="{ field }" hint="array" :fields="([['angle', $t('array.degrees')], ['count', $t('array.number')]] as const)">
           <LengthInput v-if="field === 'angle'" scalar :step="1" :value="e.array.angle"
             @invalid="editor.setArrayValue('angle', NaN)" @commit="editor.setArrayValue('angle', $event)" />
           <LengthInput v-else scalar integer :min="2" :max="1001" :step="1" :value="e.array.count"
             @invalid="editor.setArrayValue('count', NaN)" @commit="editor.setArrayValue('count', $event)" />
         </ToolFieldPair>
-        <ToolField label="Rotate copies"><input
+        <ToolField :label="$t('array.rotateCopies')"><input
             type="checkbox"
             v-model="e.array.rotate"
             @change="editor.refreshArray()"
         /></ToolField>
       </template>
-      <small>Shift+wheel changes count. Counts include the original.</small>
+      <small>{{ $t("array.countHint") }}</small>
       <p v-if="e.array.error" role="alert">{{ e.array.error }}</p>
     </ToolPopover>
-    <ToolPopover v-if="e.pathCopy" class="path-copy-options" heading="Copy along path" aria-label="Copy along path settings"
+    <ToolPopover v-if="e.pathCopy" class="path-copy-options" :heading="$t('pathCopy.heading')" :aria-label="$t('popover.settings', { tool: $t('pathCopy.heading') })"
       :apply-disabled="!e.canApplyPathCopy" :apply="() => editor.applyPathCopy()" :cancel="cancel">
       <ObjectPickButton v-for="role in (['source', 'path'] as const)" :key="role" :pressed="e.pathCopy.picker === role"
-        :label="role === 'source' ? 'Select Source' : 'Select Path'" :value="e.pathCopy[role] ? '(1)' : 'Choose object'"
+        :label="role === 'source' ? $t('pathCopy.pickSource') : $t('pathCopy.pickPath')" :value="e.pathCopy[role] ? '(1)' : $t('common.chooseObject')"
         @toggle="e.pathCopy.picker = e.pathCopy.picker === role ? null : role; editor.refreshPathCopy()" />
       <hr>
-      <ToolField label="Distribution"><select v-model="e.pathCopy.mode" @change="editor.refreshPathCopy()"><option value="spacing">Spacing</option><option value="count">Count</option></select></ToolField>
-      <ToolField v-if="e.pathCopy.mode === 'spacing'" :label="`Spacing (${e.unitSymbol})`" data-hint-edit="path-copy"><LengthInput :min="0.01" :value="e.pathCopy.spacing" @invalid="e.pathCopy.spacing = NaN; editor.refreshPathCopy()" @commit="e.pathCopy.spacing = $event; editor.refreshPathCopy()" /></ToolField>
-      <ToolField v-else label="New copies" data-hint-edit="path-copy"><LengthInput scalar integer :min="1" :max="1000" :step="1" :value="e.pathCopy.count" @invalid="e.pathCopy.count = NaN; editor.refreshPathCopy()" @commit="e.pathCopy.count = $event; editor.refreshPathCopy()" /></ToolField>
-      <ToolField label="Rotate with path"><input v-model="e.pathCopy.rotate" type="checkbox" @change="editor.refreshPathCopy()" /></ToolField>
-      <small v-if="e.preview && !e.pathCopy.picker">{{ e.preview.shapes.filter(s => !e.document.shapes.some(o => o.id === s.id) && !s.stitchParentId).length }} new objects</small>
+      <ToolField :label="$t('pathCopy.distribution')"><select v-model="e.pathCopy.mode" @change="editor.refreshPathCopy()"><option value="spacing">{{ $t("pathCopy.modes.spacing") }}</option><option value="count">{{ $t("pathCopy.modes.count") }}</option></select></ToolField>
+      <ToolField v-if="e.pathCopy.mode === 'spacing'" :label="$t('pathCopy.spacing', { unit: e.unitSymbol })" data-hint-edit="path-copy"><LengthInput :min="0.01" :value="e.pathCopy.spacing" @invalid="e.pathCopy.spacing = NaN; editor.refreshPathCopy()" @commit="e.pathCopy.spacing = $event; editor.refreshPathCopy()" /></ToolField>
+      <ToolField v-else :label="$t('pathCopy.newCopies')" data-hint-edit="path-copy"><LengthInput scalar integer :min="1" :max="1000" :step="1" :value="e.pathCopy.count" @invalid="e.pathCopy.count = NaN; editor.refreshPathCopy()" @commit="e.pathCopy.count = $event; editor.refreshPathCopy()" /></ToolField>
+      <ToolField :label="$t('pathCopy.rotate')"><input v-model="e.pathCopy.rotate" type="checkbox" @change="editor.refreshPathCopy()" /></ToolField>
+      <small v-if="e.preview && !e.pathCopy.picker">{{ ((n: number) => $t("pathCopy.newObjects", { n }, n))(e.preview.shapes.filter(s => !e.document.shapes.some(o => o.id === s.id) && !s.stitchParentId).length) }}</small>
       <p v-if="e.pathCopy.error" role="alert">{{ e.pathCopy.error }}</p>
     </ToolPopover>
     <StitchToolbox />
     <StitchToolbar />
-    <ToolPopover v-if="e.segmentMode && !e.transformTool && e.segmentSelection.length" class="segment-options" aria-label="Segment selection"
-      :heading="e.segmentSelection.length === 1 ? '1 segment' : `${e.segmentSelection.length} segments`">
-      <small>Press G to move, E to rotate, S to resize or M to mirror. Transforming or separating detaches segments from their shapes.</small>
+    <ToolPopover v-if="e.segmentMode && !e.transformTool && e.segmentSelection.length" class="segment-options" :aria-label="$t('segments.label')"
+      :heading="$t('segments.count', { n: e.segmentSelection.length }, e.segmentSelection.length)">
+      <small>{{ $t("segments.help") }}</small>
       <template #footer>
-        <button :disabled="e.busy" title="Separate (Ctrl+Shift+D)" @click="editor.separateSegments()">Separate</button>
-        <button :disabled="e.busy" title="Duplicate (Ctrl+D)" @click="editor.duplicateSegments()">Duplicate</button>
-        <button :disabled="e.busy" title="Delete (Delete)" @click="editor.deleteSegments()">Delete</button>
+        <button :disabled="e.busy" :title="$t('common.withShortcut', { label: $t('segments.separate'), key: 'Ctrl+Shift+D' })" @click="editor.separateSegments()">{{ $t("segments.separate") }}</button>
+        <button :disabled="e.busy" :title="$t('common.withShortcut', { label: $t('segments.duplicate'), key: 'Ctrl+D' })" @click="editor.duplicateSegments()">{{ $t("segments.duplicate") }}</button>
+        <button :disabled="e.busy" :title="$t('common.withShortcut', { label: $t('segments.delete'), key: $t('keys.delete') })" @click="editor.deleteSegments()">{{ $t("segments.delete") }}</button>
       </template>
     </ToolPopover>
-    <ToolPopover v-if="e.trimMode" :aria-label="e.booleanOperation ? e.booleanLabel + ' settings' : e.mergeMode ? 'Join settings' : 'Trim settings'"
-      :heading="e.booleanOperation ? e.booleanLabel : e.mergeMode ? 'Join' : 'Trim'"
+    <ToolPopover v-if="e.trimMode" :aria-label="$t('popover.settings', { tool: e.booleanOperation ? e.booleanLabel : e.mergeMode ? $t('boolean.operations.union') : $t('trim.heading') })"
+      :heading="e.booleanOperation ? e.booleanLabel : e.mergeMode ? $t('boolean.operations.union') : $t('trim.heading')"
       :apply-disabled="!e.canApplyTrim" :apply="() => editor.applyTrim()" :cancel="cancel">
       <template v-if="!e.booleanOperation"><ToolObjectPicker /></template>
       <template v-if="e.booleanOperation">
-        <ObjectPickButton :pressed="e.boolean?.picker === 'target'" label="Select Target" :value="e.boolean?.target ? '(1)' : 'Choose object'"
-          :title="e.boolean?.picker === 'target' ? 'Stop choosing a target' : 'Choose a target object'"
+        <ObjectPickButton :pressed="e.boolean?.picker === 'target'" :label="$t('boolean.pickTarget')" :value="e.boolean?.target ? '(1)' : $t('common.chooseObject')"
+          :title="e.boolean?.picker === 'target' ? $t('boolean.stopTarget') : $t('boolean.chooseTarget')"
           @toggle="editor.setBooleanPicker('target')" />
         <ObjectPickButton :pressed="e.boolean?.picker === 'cutters'" :value="`(${e.boolean?.cutters.length ?? 0})`"
-          :label="e.booleanOperation === 'subtract' ? 'Select subtract objects' : 'Select other objects'"
-          :title="e.boolean?.picker === 'cutters' ? 'Stop choosing other objects' : 'Choose other objects'"
+          :label="e.booleanOperation === 'subtract' ? $t('boolean.pickSubtract') : $t('boolean.pickOthers')"
+          :title="e.boolean?.picker === 'cutters' ? $t('boolean.stopOthers') : $t('boolean.chooseOthers')"
           @toggle="editor.setBooleanPicker('cutters')" />
         <SelectionHint :active="e.boolean?.picker === 'cutters'" />
         <p v-if="e.boolean?.error" role="alert">{{ e.boolean.error }}</p>
-        <p v-if="e.boolean?.empty" role="status">Result is empty. Apply removes the input objects.</p>
+        <p v-if="e.boolean?.empty" role="status">{{ $t("boolean.empty") }}</p>
       </template>
-      <small v-else>{{ e.mergeMode ? "Apply to join the selected objects." : "Click a highlighted outline portion to trim it." }}</small>
+      <small v-else>{{ e.mergeMode ? $t("boolean.joinHelp") : $t("trim.help") }}</small>
       <p v-if="e.transformError" role="alert">{{ e.transformError }}</p>
     </ToolPopover>
     <AlignToolbox v-if="e.alignActive" />
     <CalibrationToolbox v-if="e.calibrationActive" />
-    <ToolPopover v-if="e.offsetActive" heading="Offset" aria-label="Offset settings"
+    <ToolPopover v-if="e.offsetActive" :heading="$t('offset.heading')" :aria-label="$t('popover.settings', { tool: $t('offset.heading') })"
       :apply-disabled="!e.canApplyOffset" :apply="() => editor.applyOffset()" :cancel="cancel">
       <ToolObjectPicker /><hr>
-      <small>Positive expands closed outlines; negative insets. On open paths, positive goes left from start to end.</small>
-      <ToolField :label="`Distance (${e.unitSymbol})`" data-hint-edit="transform"><LengthInput fixed non-zero aria-label="Offset distance" :value="e.offsetDistance"
+      <small>{{ $t("offset.help") }}</small>
+      <ToolField :label="$t('offset.distance', { unit: e.unitSymbol })" data-hint-edit="transform"><LengthInput fixed non-zero :aria-label="$t('offset.distanceLabel')" :value="e.offsetDistance"
           @invalid="editor.setOffsetDistance(NaN)" @commit="editor.setOffsetDistance($event)" /></ToolField>
-      <ToolField label="Corner style">
+      <ToolField :label="$t('offset.cornerStyle')">
         <select :value="e.offsetJoin" @change="editor.setOffsetJoin(($event.target as HTMLSelectElement).value as 'sharp' | 'rounded')">
-          <option value="sharp">Sharp</option><option value="rounded">Rounded</option>
+          <option value="sharp">{{ $t("offset.corners.sharp") }}</option><option value="rounded">{{ $t("offset.corners.rounded") }}</option>
         </select>
       </ToolField>
       <p v-if="e.offset?.error" role="alert">{{ e.offset.error }}</p>
@@ -209,23 +197,23 @@ const squareSelection = computed(() => e.value.active.some(s => s.kind === "size
     <ToolPopover
       v-if="e.transformTool && !e.stitchMode"
       tag="div"
-      :heading="transformHeading[e.transformTool]"
+      :heading="transformHeading(e.transformTool)"
       :apply-disabled="!e.canApplyTransform"
       :apply="() => editor.applyTransform()"
       :cancel="cancel"
       :back="() => editor.cancelPivotPlacement()"
     >
-      <template v-if="e.segmentMoveActive"><small>Transforming detached segments.</small><hr></template>
+      <template v-if="e.segmentMoveActive"><small>{{ $t("segments.transforming") }}</small><hr></template>
       <template v-else><ToolObjectPicker /><hr></template>
-      <small>{{ transformHelp[e.transformTool] }}</small>
+      <small>{{ transformHelp(e.transformTool) }}</small>
       <div v-if="e.transformTool === 'corner'" class="corner-inputs" data-hint-edit="transform">
         <template v-if="bulkCorners.length">
-          <ToolField label="All corners style"><select :disabled="e.objectPicker" :value="e.bulkCornerStyle === null ? 'mixed' : e.bulkCornerStyle ? 'chamfer' : 'round'" @change="editor.setAllCornerStyle(($event.target as HTMLSelectElement).value === 'chamfer')"><option disabled value="mixed">Mixed</option><option value="round">Round</option><option value="chamfer">Chamfer</option></select></ToolField>
-          <ToolField :title="e.bulkCornerStyle === null ? 'Choose a style first' : e.bulkCornerStyle ? 'Equal edge setback' : 'Radius'" :label="`All corners (${e.unitSymbol})`"><LengthInput clamp placeholder="Mixed" :disabled="e.objectPicker || e.bulkCornerStyle === null" :mixed="bulkMixed" :value="bulkValues[0] ?? 0" :min="0" @invalid="editor.setAllCornerValue(NaN)" @commit="editor.setAllCornerValue($event)" /></ToolField>
+          <ToolField :label="$t('corners.allStyle')"><select :disabled="e.objectPicker" :value="e.bulkCornerStyle === null ? 'mixed' : e.bulkCornerStyle ? 'chamfer' : 'round'" @change="editor.setAllCornerStyle(($event.target as HTMLSelectElement).value === 'chamfer')"><option disabled value="mixed">{{ $t("common.mixed") }}</option><option value="round">{{ $t("corners.round") }}</option><option value="chamfer">{{ $t("corners.chamfer") }}</option></select></ToolField>
+          <ToolField :title="e.bulkCornerStyle === null ? $t('corners.styleFirst') : e.bulkCornerStyle ? $t('corners.setbackTitle') : $t('corners.radiusTitle')" :label="$t('corners.all', { unit: e.unitSymbol })"><LengthInput clamp :placeholder="$t('common.mixed')" :disabled="e.objectPicker || e.bulkCornerStyle === null" :mixed="bulkMixed" :value="bulkValues[0] ?? 0" :min="0" @invalid="editor.setAllCornerValue(NaN)" @commit="editor.setAllCornerValue($event)" /></ToolField>
         </template>
         <template v-if="cornerShape">
-          <ToolField label="Style"><select :value="selectedChamfer ? 'chamfer' : 'round'" @change="editor.setCornerStyle(($event.target as HTMLSelectElement).value === 'chamfer')"><option value="round">Round</option><option value="chamfer">Chamfer</option></select></ToolField>
-          <ToolField :label="`${selectedChamfer ? 'Setback' : 'Radius'} (${e.unitSymbol})`"><LengthInput clamp :value="radii[e.selectedCorner!.index]" :min="0" @invalid="editor.setCornerValue(NaN)" @commit="editor.setCornerValue($event)" /></ToolField>
+          <ToolField :label="$t('corners.style')"><select :value="selectedChamfer ? 'chamfer' : 'round'" @change="editor.setCornerStyle(($event.target as HTMLSelectElement).value === 'chamfer')"><option value="round">{{ $t("corners.round") }}</option><option value="chamfer">{{ $t("corners.chamfer") }}</option></select></ToolField>
+          <ToolField :label="selectedChamfer ? $t('corners.setback', { unit: e.unitSymbol }) : $t('corners.radius', { unit: e.unitSymbol })"><LengthInput clamp :value="radii[e.selectedCorner!.index]" :min="0" @invalid="editor.setCornerValue(NaN)" @commit="editor.setCornerValue($event)" /></ToolField>
         </template>
       </div>
       <TransformFields
