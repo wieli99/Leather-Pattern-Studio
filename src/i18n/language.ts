@@ -12,6 +12,7 @@ import { i18n, t } from "./index";
 export const languages = [
   { code: "en", name: "English" },
   { code: "de", name: "Deutsch" },
+  { code: "fr", name: "Français" },
 ] as const;
 export type Language = (typeof languages)[number]["code"];
 export type LanguagePreference = Language | "auto";

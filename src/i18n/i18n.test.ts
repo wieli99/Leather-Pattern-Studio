@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import en from "./en";
 import de from "./de";
+import fr from "./fr";
 import { context, glossary, sectionContext } from "./context";
 import { i18n, t } from ".";
 
@@ -69,7 +70,7 @@ test("notes refer to existing messages and sections", () => {
 });
 
 const plurals = (message: string) => message.split(" | ").length;
-const catalogues = { de };
+const catalogues = { de, fr };
 
 test("translations keep every key, placeholder and plural form", () => {
   for (const [locale, catalogue] of Object.entries(catalogues)) {
@@ -98,6 +99,15 @@ test("translated messages compile and fill each placeholder", () => {
     } finally {
       i18n.global.locale.value = "en";
     }
+  }
+});
+
+test("French uses the singular for zero and one", () => {
+  i18n.global.locale.value = "fr";
+  try {
+    expect([0, 1, 2].map((n) => t("stitch.holeCount", { n }, n))).toEqual(["0 trou", "1 trou", "2 trous"]);
+  } finally {
+    i18n.global.locale.value = "en";
   }
 });
 

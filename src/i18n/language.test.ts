@@ -13,11 +13,13 @@ test("the system language matches by primary subtag and falls back to English", 
   expect(systemLanguage(["xx"])).toBe("en");
   expect(systemLanguage([])).toBe("en");
   expect(systemLanguage(["de-AT", "en-US"])).toBe("de");
-  expect(systemLanguage(["fr-FR", "de"])).toBe("de");
+  expect(systemLanguage(["fr-CA", "de"])).toBe("fr");
+  expect(systemLanguage(["it-IT", "de"])).toBe("de");
 });
 
 test("a chosen language overrides the system language", () => {
   expect(resolveLanguage("en", ["de-DE"])).toBe("en");
   expect(resolveLanguage("de", ["en-US"])).toBe("de");
+  expect(resolveLanguage("fr", ["de-AT"])).toBe("fr");
   expect(resolveLanguage("auto", ["en-AU"])).toBe("en");
 });
