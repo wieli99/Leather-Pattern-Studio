@@ -14,6 +14,7 @@ export const languages = [
   { code: "de", name: "Deutsch" },
   { code: "fr", name: "Français" },
   { code: "es", name: "Español" },
+  { code: "it", name: "Italiano" },
 ] as const;
 export type Language = (typeof languages)[number]["code"];
 export type LanguagePreference = Language | "auto";

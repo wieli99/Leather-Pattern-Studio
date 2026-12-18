@@ -3,6 +3,7 @@ import en from "./en";
 import de from "./de";
 import fr from "./fr";
 import es from "./es";
+import it from "./it";
 import { context, glossary, sectionContext } from "./context";
 import { i18n, t } from ".";
 
@@ -71,7 +72,7 @@ test("notes refer to existing messages and sections", () => {
 });
 
 const plurals = (message: string) => message.split(" | ").length;
-const catalogues = { de, fr, es };
+const catalogues = { de, fr, es, it };
 
 test("translations keep every key, placeholder and plural form", () => {
   for (const [locale, catalogue] of Object.entries(catalogues)) {
@@ -116,6 +117,15 @@ test("Spanish uses the plural for zero", () => {
   i18n.global.locale.value = "es";
   try {
     expect([0, 1, 2].map((n) => t("stitch.holeCount", { n }, n))).toEqual(["0 agujeros", "1 agujero", "2 agujeros"]);
+  } finally {
+    i18n.global.locale.value = "en";
+  }
+});
+
+test("Italian uses the plural for zero", () => {
+  i18n.global.locale.value = "it";
+  try {
+    expect([0, 1, 2].map((n) => t("stitch.holeCount", { n }, n))).toEqual(["0 fori", "1 foro", "2 fori"]);
   } finally {
     i18n.global.locale.value = "en";
   }
