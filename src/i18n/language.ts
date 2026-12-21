@@ -19,7 +19,8 @@ export const languages = [
 export type Language = (typeof languages)[number]["code"];
 export type LanguagePreference = Language | "auto";
 
-const storageKey = "leather-language";
+/** Where the choice is stored; the manual tab reads it and follows changes to it. */
+export const languageStorageKey = "leather-language";
 const fallback: Language = "en";
 
 const isLanguage = (value: unknown): value is Language => languages.some((language) => language.code === value);
@@ -36,9 +37,10 @@ export function systemLanguage(preferred: readonly string[] = navigator.language
 export const resolveLanguage = (preference: LanguagePreference, preferred?: readonly string[]): Language =>
   preference === "auto" ? systemLanguage(preferred) : preference;
 
-function readPreference(): LanguagePreference {
+/** The stored choice, or "auto" when there is none or storage is unavailable. */
+export function readPreference(): LanguagePreference {
   try {
-    const stored = localStorage.getItem(storageKey);
+    const stored = localStorage.getItem(languageStorageKey);
     return isLanguage(stored) ? stored : "auto";
   } catch {
     return "auto";
@@ -67,8 +69,8 @@ export function startLanguage() {
 export function setLanguage(preference: LanguagePreference) {
   languagePreference.value = preference;
   try {
-    if (preference === "auto") localStorage.removeItem(storageKey);
-    else localStorage.setItem(storageKey, preference);
+    if (preference === "auto") localStorage.removeItem(languageStorageKey);
+    else localStorage.setItem(languageStorageKey, preference);
   } catch {
     // Private browsing may refuse storage; the choice still applies until the page closes.
   }

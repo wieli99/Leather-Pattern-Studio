@@ -1509,5 +1509,17 @@ const en = {
     "size-square": "size square",
     "size-ruler": "size ruler",
   },
+  manual: {
+    documentTitle: "{page} · Leather Pattern Studio manual",
+    banner: "Leather Pattern Studio · Manual",
+    openEditor: "Open editor ↗",
+    search: "Search manual",
+    articles: "Manual articles",
+    searchResults: "Search results",
+    noResults: "No matching articles.",
+    onThisPage: "On this page",
+    pageNotFound: "Page not found",
+    home: "Manual home",
+  },
 };
 export default en;

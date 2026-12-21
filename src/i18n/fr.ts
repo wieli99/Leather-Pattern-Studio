@@ -1513,5 +1513,17 @@ const fr: MessageSchema = {
     "size-square": "carré témoin",
     "size-ruler": "règle témoin",
   },
+  manual: {
+    documentTitle: "{page} · Manuel de Leather Pattern Studio",
+    banner: "Leather Pattern Studio · Manuel",
+    openEditor: "Ouvrir l’éditeur ↗",
+    search: "Rechercher dans le manuel",
+    articles: "Articles du manuel",
+    searchResults: "Résultats de recherche",
+    noResults: "Aucun article correspondant.",
+    onThisPage: "Sur cette page",
+    pageNotFound: "Page introuvable",
+    home: "Accueil du manuel",
+  },
 };
 export default fr;

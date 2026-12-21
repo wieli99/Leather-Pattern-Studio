@@ -1509,5 +1509,17 @@ const de: MessageSchema = {
     "size-square": "Maßquadrat",
     "size-ruler": "Maßlineal",
   },
+  manual: {
+    documentTitle: "{page} · Handbuch zu Leather Pattern Studio",
+    banner: "Leather Pattern Studio · Handbuch",
+    openEditor: "Editor öffnen ↗",
+    search: "Handbuch durchsuchen",
+    articles: "Artikel im Handbuch",
+    searchResults: "Suchergebnisse",
+    noResults: "Keine passenden Artikel.",
+    onThisPage: "Auf dieser Seite",
+    pageNotFound: "Seite nicht gefunden",
+    home: "Startseite des Handbuchs",
+  },
 };
 export default de;
