@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { watchOfflineUpdates } from "../offlineUpdates";
 import { openHelp, openExternal } from "../platform";
 import { desktopOpenRequestPump } from "../desktopOpenRequests";
 import { desktopCloseHandler } from "../desktopClose";
@@ -254,19 +255,7 @@ onMounted(() => {
   if (isTauri() || !import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   void navigator.serviceWorker
     .register("/sw.js")
-    .then((reg) => {
-      if (reg.waiting) update.value = reg.waiting;
-      reg.addEventListener("updatefound", () => {
-        const worker = reg.installing;
-        worker?.addEventListener("statechange", () => {
-          if (
-            worker.state === "installed" &&
-            navigator.serviceWorker.controller
-          )
-            update.value = worker;
-        });
-      });
-    })
+    .then((reg) => watchOfflineUpdates(reg, (worker) => { update.value = worker; }))
     .catch(() =>
       editor.fail(Error(t("app.offlineUnavailable"))),
     );
