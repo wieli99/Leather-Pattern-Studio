@@ -103,6 +103,7 @@ export const sectionContext: Partial<Record<SectionKey, string>> = {
   settings: "Settings menu in the header.",
   core: "Errors from the geometry engine; shown on startup or in the status bar.",
   history: "Undo, Redo and Fit buttons on the tool rail; titles include their shortcut.",
+  manual: "Frame of the user manual page (banner, search, article list). The articles themselves are translated in docs/manual/<language>/; use the same name for the manual as header.userManual.",
 };
 
 /** Notes for single messages. */
@@ -368,4 +369,9 @@ export const context: Partial<Record<MessageKey, string>> = {
   // Hints with values
   "hint.controls.changeSides": "{n} is the number of polygon sides.",
   "hint.gestures.variantKeys": "Two shortcuts. {key} is a letter key; keep 'Shift+' as the key name.",
+
+  // Manual
+  "manual.documentTitle": "Browser tab title of the manual. {page} is the title of the open article, such as 'Drawing tools'.",
+  "manual.openEditor": "Banner link that opens the editor in a new tab; keep the ↗ arrow.",
+  "manual.home": "Link back to the manual's first page, shown when a page is not found.",
 };
