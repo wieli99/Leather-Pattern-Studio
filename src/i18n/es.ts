@@ -1513,5 +1513,17 @@ const es: MessageSchema = {
     "size-square": "cuadrado testigo",
     "size-ruler": "regla testigo",
   },
+  manual: {
+    documentTitle: "{page} · Manual de Leather Pattern Studio",
+    banner: "Leather Pattern Studio · Manual",
+    openEditor: "Abrir el editor ↗",
+    search: "Buscar en el manual",
+    articles: "Artículos del manual",
+    searchResults: "Resultados de búsqueda",
+    noResults: "No hay artículos que coincidan.",
+    onThisPage: "En esta página",
+    pageNotFound: "Página no encontrada",
+    home: "Inicio del manual",
+  },
 };
 export default es;

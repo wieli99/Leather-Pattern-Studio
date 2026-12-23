@@ -1512,5 +1512,17 @@ const it: MessageSchema = {
     "size-square": "quadrato di riferimento",
     "size-ruler": "righello di riferimento",
   },
+  manual: {
+    documentTitle: "{page} · Manuale di Leather Pattern Studio",
+    banner: "Leather Pattern Studio · Manuale",
+    openEditor: "Apri l'editor ↗",
+    search: "Cerca nel manuale",
+    articles: "Articoli del manuale",
+    searchResults: "Risultati della ricerca",
+    noResults: "Nessun articolo corrispondente.",
+    onThisPage: "In questa pagina",
+    pageNotFound: "Pagina non trovata",
+    home: "Pagina iniziale del manuale",
+  },
 };
 export default it;
