@@ -38,7 +38,9 @@ jobs:
           - { os: windows-2025, target: x86_64-pc-windows-msvc, arch: x86_64, bundle: nsis }
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc, arch: aarch64, bundle: nsis }
           - { os: macos-15-intel, target: x86_64-apple-darwin, arch: x86_64, bundle: app }
-          - { os: macos-15, target: aarch64-apple-darwin, arch: aarch64, bundle: app }
+          # Apple silicon runners are often unavailable, which blocked PRs. PRs to dev cross-build on Intel;
+          # release PRs and main build and test natively.
+          - { os: "${{ github.base_ref == 'dev' && 'macos-15-intel' || 'macos-15' }}", target: aarch64-apple-darwin, arch: aarch64, bundle: app }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -58,9 +60,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: desktop-${{ runner.os }}-${{ matrix.target }}-${{ steps.rust.outputs.compiler }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/tauri*.json') }}-${{ github.sha }}
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ steps.rust.outputs.compiler }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/tauri*.json') }}-${{ github.sha }}
           restore-keys: |
-            desktop-${{ runner.os }}-${{ matrix.target }}-${{ steps.rust.outputs.compiler }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/tauri*.json') }}-
+            desktop-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ steps.rust.outputs.compiler }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/tauri*.json') }}-
       - run: npm ci
       - uses: actions/download-artifact@v8
         with:
@@ -71,7 +73,8 @@ jobs:
       - name: Create macOS disk image
         if: runner.os == 'macOS'
         run: tools/dev/package-dmg.sh ${{ matrix.target }}
-      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
+      # An Intel Mac can compile the Apple silicon tests but not run them.
+      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} ${{ matrix.target == 'aarch64-apple-darwin' && runner.arch != 'ARM64' && '--no-run' || '' }}
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.target }}
