@@ -286,23 +286,41 @@ function segmentTouchesRectangle(
   }
   return true;
 }
-export function pageSvg(
+type PrintItem = ReturnType<typeof resolvedPrintItems>[number];
+/** Visible items whose world geometry is computed at most once, however many pages ask for it. */
+export function assemblyItems(
+  doc: Doc,
+  layout: PrintLayout,
+  resolved: PrintItem[] = resolvedPrintItems(doc, layout),
+) {
+  return resolved
+    .filter((i) => !i.hidden)
+    .map((item) => {
+      let box: ReturnType<typeof printArtworkBounds> | undefined,
+        contours: Point[][] | undefined;
+      return {
+        ...item,
+        bounds: () => (box ??= printArtworkBounds(doc, layout, item)),
+        contours: () =>
+          (contours ??= flattenContours(item.shape, 0.01).map((c) => c.points)),
+      };
+    });
+}
+/** Paper-space joining marks, shared by exported SVG and the interactive canvas. */
+export type AssemblyMark =
+  | { kind: "trim"; path: string }
+  | { kind: "registration"; id: string; clip: string; path: string }
+  | { kind: "label"; text: string; centre: Point };
+export function assemblyMarks(
   doc: Doc,
   layout: PrintLayout,
   page: PrintPage,
-  decorationsOnly = false,
-  resolved = resolvedPrintItems(doc, layout),
-): string {
+  items: ReturnType<typeof assemblyItems>,
+): AssemblyMark[] {
   const size = printableSize(layout),
     x = page.column * size.width,
     y = page.row * size.height;
-  const items = resolved.filter((i) => !i.hidden);
-  const artwork = decorationsOnly
-    ? ""
-    : items
-        .map((i) => printShapeSvg(doc, i.shape, i.source.id, layout))
-        .join("");
-  let marks = "";
+  const marks: AssemblyMark[] = [];
   for (const [dx, dy] of [
     [1, 0],
     [-1, 0],
@@ -319,12 +337,8 @@ export function pageSvg(
       ? x + (dx > 0 ? size.width : 0)
       : y + (dy > 0 ? size.height : 0);
     const crossing = items.some((i) => {
-      const b = printArtworkBounds(doc, layout, i);
-      const region = dx
-        ? { x: edge - 1e-6, y, width: 2e-6, height: size.height }
-        : { x, y: edge - 1e-6, width: size.width, height: 2e-6 };
-      if (!printItemIntersects(doc, layout, i, region)) return false;
-      return dx
+      const b = i.bounds();
+      const straddles = dx
         ? b.x < edge - 1e-7 &&
             b.x + b.width > edge + 1e-7 &&
             b.y < y + size.height &&
@@ -333,6 +347,11 @@ export function pageSvg(
             b.y + b.height > edge + 1e-7 &&
             b.x < x + size.width &&
             b.x + b.width > x;
+      if (!straddles) return false;
+      const region = dx
+        ? { x: edge - 1e-6, y, width: 2e-6, height: size.height }
+        : { x, y: edge - 1e-6, width: size.width, height: 2e-6 };
+      return printItemIntersects(doc, layout, i, region);
     });
     if (!crossing) continue;
     const neighbour = { column: page.column + dx, row: page.row + dy };
@@ -351,11 +370,15 @@ export function pageSvg(
       x: origin.x + (dx ? dx * outward : along),
       y: origin.y + (dy ? dy * outward : along),
     });
-    marks += `<path data-assembly="trim" d="${lines([[at(0, 0), at(length, 0)]])}" stroke="#555" stroke-width=".15" stroke-dasharray="2 2" fill="none"/>`;
+    marks.push({ kind: "trim", path: lines([[at(0, 0), at(length, 0)]]) });
     let connector = 0;
     for (const item of items) {
       if (!isClosedShape(item.shape) || item.shape.stitchOnly) continue;
-      const contours = flattenContours(item.shape, 0.01).map(c => c.points);
+      // Pieces that do not reach this join cannot produce a mark on it.
+      const b = item.bounds();
+      if (dx ? b.x > edge || b.x + b.width < edge : b.y > edge || b.y + b.height < edge)
+        continue;
+      const contours = item.contours();
       const interior = (p: Point) => contours.filter(points => polygonInterior(points,p)).length % 2 === 1;
       const hits: number[] = [];
       for (const points of contours) for (let i = 0; i < points.length; i++) {
@@ -394,12 +417,17 @@ export function pageSvg(
           at(along, -radius),
           at(along + radius, 0),
         ];
-        const clipId = `assembly-${dx}-${dy}-${connector}`;
+        const id = `assembly-${dx}-${dy}-${connector}`;
         const localOutlines = contours.map(points => points.map((p) => ({
           x: p.x - x + layout.margin,
           y: p.y - y + layout.margin,
         })));
-        marks += `<defs><clipPath id="${clipId}"><path clip-rule="evenodd" d="${localOutlines.map(points => `M${points.map(xy).join(" L")}Z`).join(" ")}"/></clipPath></defs><path data-assembly="registration" clip-path="url(#${clipId})" d="M${polygon.map(xy).join(" L")}Z" stroke="#111" stroke-width=".2" fill="none"/>`;
+        marks.push({
+          kind: "registration",
+          id,
+          clip: localOutlines.map(points => `M${points.map(xy).join(" L")}Z`).join(" "),
+          path: `M${polygon.map(xy).join(" L")}Z`,
+        });
         const key = `${pair} ${++connector}`;
         const width = key.length * 1.2;
         // Leave 1 mm between the diamond tip and the nearest label edge.
@@ -444,9 +472,68 @@ export function pageSvg(
               }),
           )
         )
-          marks += `<g data-assembly="label" fill="#111">${label(key, centre, 0, 2)}</g>`;
+          marks.push({ kind: "label", text: key, centre });
       }
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${layout.width}mm" height="${layout.height}mm" viewBox="0 0 ${layout.width} ${layout.height}"><rect width="${layout.width}" height="${layout.height}" fill="${decorationsOnly ? "none" : "white"}"/><defs><clipPath id="paper-clip"><rect x="${layout.margin}" y="${layout.margin}" width="${size.width}" height="${size.height}"/></clipPath></defs><g clip-path="url(#paper-clip)"><g transform="translate(${n(layout.margin - x)} ${n(layout.margin - y)})">${artwork}</g></g><g clip-path="url(#paper-clip)">${marks}</g></svg>`;
+  return marks;
+}
+function assemblyMarkSvg(mark: AssemblyMark) {
+  if (mark.kind === "trim")
+    return `<path data-assembly="trim" d="${mark.path}" stroke="#555" stroke-width=".15" stroke-dasharray="2 2" fill="none"/>`;
+  if (mark.kind === "registration")
+    return `<defs><clipPath id="${mark.id}"><path clip-rule="evenodd" d="${mark.clip}"/></clipPath></defs><path data-assembly="registration" clip-path="url(#${mark.id})" d="${mark.path}" stroke="#111" stroke-width=".2" fill="none"/>`;
+  return `<g data-assembly="label" fill="#111">${label(mark.text, mark.centre, 0, 2)}</g>`;
+}
+/**
+ * Paint joining marks directly, with the origin at the paper corner. Marks move with
+ * the artwork, so the workspace must not decode a new SVG image for each drag frame.
+ */
+export function drawAssemblyMarks(
+  ctx: CanvasRenderingContext2D,
+  layout: PrintLayout,
+  marks: AssemblyMark[],
+) {
+  if (!marks.length) return;
+  const size = printableSize(layout);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(layout.margin, layout.margin, size.width, size.height);
+  ctx.clip();
+  for (const mark of marks) {
+    ctx.save();
+    if (mark.kind === "trim") {
+      ctx.strokeStyle = "#555";
+      ctx.lineWidth = 0.15;
+      ctx.setLineDash([2, 2]);
+      ctx.stroke(new Path2D(mark.path));
+    } else if (mark.kind === "registration") {
+      ctx.clip(new Path2D(mark.clip), "evenodd");
+      ctx.strokeStyle = "#111";
+      ctx.lineWidth = 0.2;
+      ctx.stroke(new Path2D(mark.path));
+    } else {
+      // PatternSans Regular is the same font as the exported PrintSans. Browsers
+      // round tiny font sizes, so draw the 2 mm label at 20 px and scale it down.
+      ctx.translate(mark.centre.x, mark.centre.y + 0.7);
+      ctx.scale(0.1, 0.1);
+      ctx.fillStyle = "#111";
+      ctx.font = "20px PatternSans";
+      ctx.textAlign = "center";
+      ctx.fillText(mark.text, 0, 0);
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+export function pageSvg(doc: Doc, layout: PrintLayout, page: PrintPage): string {
+  const size = printableSize(layout),
+    x = page.column * size.width,
+    y = page.row * size.height;
+  const items = assemblyItems(doc, layout);
+  const artwork = items
+    .map((i) => printShapeSvg(doc, i.shape, i.source.id, layout))
+    .join("");
+  const marks = assemblyMarks(doc, layout, page, items).map(assemblyMarkSvg).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${layout.width}mm" height="${layout.height}mm" viewBox="0 0 ${layout.width} ${layout.height}"><rect width="${layout.width}" height="${layout.height}" fill="white"/><defs><clipPath id="paper-clip"><rect x="${layout.margin}" y="${layout.margin}" width="${size.width}" height="${size.height}"/></clipPath></defs><g clip-path="url(#paper-clip)"><g transform="translate(${n(layout.margin - x)} ${n(layout.margin - y)})">${artwork}</g></g><g clip-path="url(#paper-clip)">${marks}</g></svg>`;
 }

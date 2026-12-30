@@ -2096,3 +2096,68 @@ test("Print aligns and spaces placed objects from the rail or L, as one undo ste
   doc = await save(page);
   expect(position(doc, "other")).toMatchObject({ x: position(original, "other").x, y: position(original, "other").y });
 });
+test("dragging a piece across a page join repaints without rebuilding page images", async ({ page }) => {
+  // Service worker requests bypass page events, so count the calls the workspace itself makes.
+  await page.addInitScript(() => {
+    const counts = ((window as any).previewWork = { fonts: 0, images: 0 });
+    const originalFetch = window.fetch;
+    window.fetch = (...args) => {
+      if (String(args[0] instanceof Request ? args[0].url : args[0]).includes(".ttf")) counts.fonts++;
+      return originalFetch(...args);
+    };
+    const createObjectURL = URL.createObjectURL;
+    URL.createObjectURL = (value) => {
+      if (value instanceof Blob && value.type === "image/svg+xml") counts.images++;
+      return createObjectURL.call(URL, value);
+    };
+  });
+  await load(page);
+  await create(page);
+  await page.getByRole("button", { name: "Import Piece", exact: true }).click();
+  await page.keyboard.down("Control");
+  await page.getByRole("button", { name: "Add page right 0,0", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Add page right 1,0", exact: true })).toBeEnabled();
+  await page.keyboard.up("Control");
+  const project = await save(page);
+  project.printLayouts[0].instances[0].x = 190;
+  project.printLayouts[0].instances[0].y = 100;
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await (await chooser).setFiles({
+    name: "crossing.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project)),
+  });
+  await expect(page.getByRole("textbox", { name: "Project filename" })).toHaveValue("crossing.json");
+  await page.getByRole("tab", { name: "A4", exact: true }).click();
+  const canvas = page.getByLabel("Print layout canvas", { exact: true });
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
+  const pixels = () => canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  const work = () => page.evaluate(() => ({ ...(window as any).previewWork }));
+  // Piece artwork is still prepared once as an image; wait for it before dragging.
+  await expect.poll(async () => (await work()).images).toBeGreaterThan(0);
+  const box = (await canvas.boundingBox())!;
+  // Fit centres two 210 mm sheets around a 12 mm gutter. Grab the piece on the
+  // second sheet, 15 mm past the join; Alt keeps snapping from absorbing small moves.
+  const scale = Math.min((box.width - 80) / 432, (box.height - 80) / 297);
+  const from = {
+    x: box.x + box.width / 2 + (6 + 10 + 15) * scale,
+    y: box.y + (box.height - 297 * scale) / 2 + (10 + 100) * scale,
+  };
+  await page.keyboard.down("Alt");
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 4, from.y + 4);
+  const before = await work();
+  let previous = await pixels();
+  for (let step = 2; step <= 6; step++) {
+    await page.mouse.move(from.x + step * 4, from.y + step * 4);
+    // Every pointer move must reach the canvas while the button is still held.
+    await expect.poll(pixels).not.toBe(previous);
+    previous = await pixels();
+  }
+  expect(await work()).toEqual(before);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await expect.poll(async () => (await save(page)).printLayouts[0].instances[0].x).toBeGreaterThan(190);
+});
