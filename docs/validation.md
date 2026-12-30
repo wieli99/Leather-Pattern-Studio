@@ -138,6 +138,10 @@ The plugin tests install and run plugins under the desktop content security poli
 
 Performed by the maintainer on Bluefin Linux x86_64, with the Flatpak built by CI from the same source before the version bump: plugins work in the native window, and an installed plugin is still there after restarting the app.
 
+Production smoke test on 2026-12-30, after the deployment of `main` commit 37b5af0, with automated Chromium on Linux against `studio.leather-pattern.at`: the editor starts as v0.6.0 without an update notice, a drawn rectangle saves as a format 25 project, and after going offline the editor reloads, opens that project and shows the bundled manual. No page errors were reported.
+
+Desktop packages: all six packages in the v0.6.0 release match `SHA256SUMS`. The released x86_64 Flatpak installs and starts on Bluefin Linux; this was a startup check only.
+
 Not yet performed:
 
 - Plugins in the desktop packages on Windows, macOS and Linux ARM64.
@@ -145,6 +149,5 @@ Not yet performed:
 - Physical print scale at 100% on a real printer.
 - Phone and tablet use on real devices, and real trackpad gestures.
 - Update from 0.5.0 to 0.6.0 with unsaved work, on the website and in the desktop app, including the automatic What's new dialog.
-- Production smoke test after deployment: startup and Wasm loading, the bundled manual offline, project save and open.
 
 Browser results come from automated Linux browser engines; they do not establish physical operating-system, device or printer compatibility.
