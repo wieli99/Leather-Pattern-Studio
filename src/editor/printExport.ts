@@ -6,9 +6,21 @@ import type { Doc } from "../model/project";
 import type { PrintLayout } from "../model/printLayout";
 import { allDxfLayers, layoutDxf, type DxfLayer } from "./printDxf";
 const bundledFonts = import.meta.glob("../assets/fonts/Liberation*.ttf", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
-async function fontData(url: string) {
+const fonts = new Map<string, Promise<string>>();
+/** Load each bundled font once; a failed load is forgotten so the next export can retry. */
+function fontData(url: string) {
+  let data = fonts.get(url);
+  if (!data) {
+    data = loadFont(url);
+    fonts.set(url, data);
+    data.catch(() => fonts.delete(url));
+  }
+  return data;
+}
+async function loadFont(url: string) {
   const response = await fetch(url);
-  if (!response.ok) throw Error(t("printExport.errors.textFont"));
+  if (!response.ok)
+    throw Error(t(url === fontUrl ? "printExport.errors.printFont" : "printExport.errors.textFont"));
   const bytes = new Uint8Array(await response.arrayBuffer());
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -19,16 +31,7 @@ function fontInfo(path: string) {
   return { family: "Pattern" + match[1], style: match[2] === "Regular" ? "normal" : match[2].toLowerCase(), bold: match[2].includes("Bold"), italic: match[2].includes("Italic") };
 }
 export type PrintFormat = "pdf" | "svg" | "png" | "dxf";
-let font: Promise<string> | undefined;
-export function printFont() {
-  return (font ??= fetch(fontUrl).then(async (response) => {
-    if (!response.ok) throw Error(t("printExport.errors.printFont"));
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    let binary = "";
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary);
-  }));
-}
+export const printFont = () => fontData(fontUrl);
 export async function selfContainedSvg(svg: string) {
   const base64 = await printFont();
   const styles = await Promise.all(Object.entries(bundledFonts).map(async ([path, url]) => {

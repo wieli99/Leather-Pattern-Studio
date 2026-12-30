@@ -115,7 +115,7 @@ import {
   boundary,
   distanceToSegment,
 } from "../model/geometry";
-import { pageSvg, printShapeSvg } from "../editor/printScene";
+import { assemblyItems, assemblyMarks, drawAssemblyMarks, printShapeSvg } from "../editor/printScene";
 import { svgImage, selfContainedSvg } from "../editor/printExport";
 import type { Point } from "../model/project";
 import type { ObjectNode } from "../model/objectTree";
@@ -1818,7 +1818,6 @@ function paintDrawingPreview() {
     ctx.restore();
   }
 }
-const pageImages = new Map<string, Promise<HTMLImageElement>>();
 let scheduledFrame = 0;
 function draw() {
   paintDrawingPreview();
@@ -1853,6 +1852,7 @@ async function paintFrame() {
       }),
     );
     if (token !== generation) return;
+    const visibleItems = assemblyItems(doc, l, resolved);
     for (const page of l.pages) {
       const p = pagePosition(page, l);
       if (
@@ -1903,18 +1903,10 @@ async function paintFrame() {
         ctx.restore();
       }
       ctx.restore();
-      // Assembly marks depend on crossings, but their image stays stable while an edge remains crossed.
-      const decoration = pageSvg(doc, l, page, true, resolved);
-      let decorationImage = pageImages.get(decoration);
-      if (!decorationImage) {
-        decorationImage = selfContainedSvg(decoration).then(svgImage);
-        pageImages.set(decoration, decorationImage);
-        if (pageImages.size > 64)
-          pageImages.delete(pageImages.keys().next().value!);
-      }
-      const decorationBitmap = await decorationImage;
-      if (token !== generation) return;
-      ctx.drawImage(decorationBitmap, p.x, p.y, l.width, l.height);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      drawAssemblyMarks(ctx, l, assemblyMarks(doc, l, page, visibleItems));
+      ctx.restore();
       ctx.strokeStyle = "#999";
       ctx.lineWidth = 1 / zoom.value;
       ctx.strokeRect(p.x, p.y, l.width, l.height);
@@ -1965,9 +1957,9 @@ async function paintFrame() {
       const selectedIds = new Set(
         printDescendants(l, sourceImport ? sourceImport.ids : selected.value),
       );
-      for (const i of resolved) {
-        if (i.hidden || !selectedIds.has(i.instance.id)) continue;
-        const b = printArtworkBounds(editor.document, l, i);
+      for (const i of visibleItems) {
+        if (!selectedIds.has(i.instance.id)) continue;
+        const b = i.bounds();
         ctx.strokeRect(b.x, b.y, b.width, b.height);
       }
       ctx.restore();
