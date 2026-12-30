@@ -30,3 +30,6 @@ test("array favorites migrate old names", () => {
     parseFavorites('["grid-array","circular-array","rectangular-array"]'),
   ).toEqual(["rectangular-array", "radial-array"]);
 });
+test("favorites of plugins that are not running keep their places", () => {
+  expect(parseFavorites('["move","card-slots/slots","unknown"]')).toEqual(["move", "card-slots/slots"]);
+});

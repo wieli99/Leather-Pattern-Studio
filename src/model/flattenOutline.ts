@@ -3,6 +3,7 @@ import { shapePath, traceRoundRect } from "../editor/renderer";
 import { applyMatrix, shapeMatrix } from "./geometry";
 import { isClosedShape } from "./closedShape";
 import type { Point, Shape } from "./project";
+import { ModelError } from "./message";
 
 /** Physical-coordinate path recorder with bounded subdivision and 0-width edges. */
 export function flattenOutline(shape: Shape, tolerance = 0.01) {
@@ -10,7 +11,7 @@ export function flattenOutline(shape: Shape, tolerance = 0.01) {
   const points: Point[] = [];
   const limit = 100000;
   let visits = 0;
-  const fail = () => { throw Error("Outline is too complex for DXF export"); };
+  const fail = () => { throw new ModelError("errors.dxf.outlineTooComplex"); };
   if (!(tolerance > 0) || !Number.isFinite(tolerance)) fail();
   const world = (x: number, y: number) => applyMatrix(matrix, { x, y });
   const add = (p: Point) => {

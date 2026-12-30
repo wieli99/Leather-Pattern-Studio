@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { StitchPreset } from "../generated/StitchPreset";
 import { validateStitchSettings } from "../model/stitch";
 
@@ -5,10 +6,10 @@ const libraryKey = "leather-stitch-presets";
 type PresetStorage = Pick<Storage, "getItem" | "setItem">;
 
 function validate(presets: unknown): asserts presets is StitchPreset[] {
-  if (!Array.isArray(presets) || presets.length > 1000) throw Error("Invalid preset library.");
+  if (!Array.isArray(presets) || presets.length > 1000) throw Error(t("presets.errors.library"));
   const names = new Set<string>();
   for (const preset of presets) {
-    if (typeof preset?.name !== "string" || !preset.name.trim() || preset.name.length > 200 || names.has(preset.name)) throw Error("Invalid preset name.");
+    if (typeof preset?.name !== "string" || !preset.name.trim() || preset.name.length > 200 || names.has(preset.name)) throw Error(t("presets.errors.invalidName"));
     validateStitchSettings(preset.settings);
     names.add(preset.name);
   }
@@ -31,7 +32,7 @@ export function exportStitchPresetBackup(presets:StitchPreset[]) {
 }
 export function parseStitchPresetBackup(text:string):StitchPreset[] {
   const value=JSON.parse(text);
-  if(value?.format!=="leather-stitch-presets" || value.version!==1)throw Error("Unsupported preset backup.");
+  if(value?.format!=="leather-stitch-presets" || value.version!==1)throw Error(t("presets.errors.backup"));
   validate(value.presets);return value.presets;
 }
 export function mergeStitchPresets(existing:StitchPreset[],incoming:StitchPreset[]):StitchPreset[] {

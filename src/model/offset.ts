@@ -6,6 +6,7 @@ import { flattenOutline } from "./flattenOutline";
 import { compactOffset } from "./compactOffset";
 import { applyMatrix, shapeMatrix } from "./geometry";
 import type { Point, Shape } from "./project";
+import { ModelError } from "./message";
 
 export type OffsetJoin = "sharp" | "rounded";
 const EPS = 1e-8;
@@ -46,9 +47,9 @@ function lineIntersection(a: Point, direction: Point, b: Point, other: Point): P
 
 function push(points: Point[], point: Point) {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || Math.abs(point.x) > 1e7 || Math.abs(point.y) > 1e7)
-    throw Error("Offset exceeds document coordinate limits.");
+    throw new ModelError("errors.offset.coordinateLimits");
   if (!points.length || !near(points.at(-1)!, point)) points.push(point);
-  if (points.length > LIMIT) throw Error("Offset has too many points; use a larger distance or simpler outline.");
+  if (points.length > LIMIT) throw new ModelError("errors.offset.tooManyPoints");
 }
 
 /** One-sided parallel outline in world millimetres. Positive is visually left on open paths. */
@@ -63,24 +64,24 @@ export function offsetShape(source: Shape, distance: number, join: OffsetJoin): 
     }).sort((a,b)=>a.depth-b.depth);
     let result: Shape | null = records[0].shape;
     for (const record of records.slice(1)) result = result ? booleanShapes(record.depth % 2 ? "subtract" : "union",[result,record.shape]) : record.shape;
-    if (!result) throw Error("Offset collapses the outline.");
+    if (!result) throw new ModelError("errors.offset.collapses");
     return {...result,id:createId(),name:`${source.name.slice(0,193)} offset`,fillOpacity:0};
   }
-  if (!Number.isFinite(distance) || Math.abs(distance) < EPS) throw Error("Enter a non-zero finite offset distance.");
+  if (!Number.isFinite(distance) || Math.abs(distance) < EPS) throw new ModelError("errors.offset.distance");
   if (join !== "sharp" && join !== "rounded") throw Error("Invalid corner style.");
   const scale = similarityScale(source);
   if (scale && (source.kind === "circle" || source.kind === "ellipse" && Math.abs(Math.abs(source.points[1].x-source.points[0].x)-Math.abs(source.points[1].y-source.points[0].y)) < EPS)) {
     const center = source.kind === "circle" ? source.points[0] : { x:(source.points[0].x+source.points[1].x)/2, y:(source.points[0].y+source.points[1].y)/2 };
     const oldRadius = source.kind === "circle" ? length(sub(source.points[1], center)) : Math.abs(source.points[1].x-source.points[0].x)/2;
     const nextRadius = oldRadius + distance / scale;
-    if (nextRadius <= EPS) throw Error("Offset collapses the outline.");
+    if (nextRadius <= EPS) throw new ModelError("errors.offset.collapses");
     return primitive(source, "circle", [center, {x:center.x+nextRadius,y:center.y}], 0);
   }
   if (scale && source.kind === "rectangle" && !source.cornerRadii) {
     const a = source.points[0], b = source.points[1], d = distance/scale;
     const left = Math.min(a.x,b.x)-d, right = Math.max(a.x,b.x)+d;
     const top = Math.min(a.y,b.y)-d, bottom = Math.max(a.y,b.y)+d;
-    if (right-left <= EPS || bottom-top <= EPS) throw Error("Offset collapses the outline.");
+    if (right-left <= EPS || bottom-top <= EPS) throw new ModelError("errors.offset.collapses");
     const oldRadius = Math.min(source.radius, Math.abs(b.x-a.x)/2, Math.abs(b.y-a.y)/2);
     const radius = oldRadius === 0 && join === "sharp" ? 0 : Math.max(0, oldRadius+d);
     return primitive(source, "rectangle", [{x:left,y:top},{x:right,y:bottom}], radius);
@@ -90,7 +91,7 @@ export function offsetShape(source: Shape, distance: number, join: OffsetJoin): 
     const matrix=shapeMatrix(source), determinant=matrix.a*matrix.d-matrix.b*matrix.c;
     const side=Math.abs(source.sweep ?? 0)===360 ? 1 : Math.sign(source.sweep ?? 0)*Math.sign(determinant);
     const nextRadius=oldRadius+distance*side/scale;
-    if (nextRadius <= EPS) throw Error("Offset collapses the outline.");
+    if (nextRadius <= EPS) throw new ModelError("errors.offset.collapses");
     return {...source,id:createId(),name:`${source.name.slice(0,193)} offset`,
       points:[center,add(center,mul(radial,nextRadius/oldRadius))],radius:0,fillOpacity:0};
   }
@@ -98,12 +99,12 @@ export function offsetShape(source: Shape, distance: number, join: OffsetJoin): 
     return compactOffset(source, distance, join);
   let outline: ReturnType<typeof flattenOutline>;
   try { outline = flattenOutline(source, 0.01); }
-  catch { throw Error("Outline is too complex to offset."); }
+  catch { throw new ModelError("errors.offset.tooComplex"); }
   const input = outline.points.filter((p, i, all) => !i || !near(p, all[i - 1]));
   const closed = outline.closed;
-  if (input.length < (closed ? 3 : 2) || input.length > LIMIT) throw Error("Outline is too complex or degenerate to offset.");
+  if (input.length < (closed ? 3 : 2) || input.length > LIMIT) throw new ModelError("errors.offset.degenerate");
   const signedArea = closed ? area(input) : 0;
-  if (closed && Math.abs(signedArea) < EPS) throw Error("Closed outline has no area.");
+  if (closed && Math.abs(signedArea) < EPS) throw new ModelError("errors.offset.noArea");
   const side = closed ? Math.sign(signedArea) * Math.sign(distance) : Math.sign(distance);
   const radius = Math.abs(distance);
   const count = closed ? input.length : input.length - 1;
@@ -111,7 +112,7 @@ export function offsetShape(source: Shape, distance: number, join: OffsetJoin): 
   for (let i = 0; i < count; i++) {
     const edge = sub(input[(i + 1) % input.length], input[i]);
     const size = length(edge);
-    if (size < EPS) throw Error("Outline contains a collapsed edge.");
+    if (size < EPS) throw new ModelError("errors.offset.collapsedEdge");
     const direction = mul(edge, 1 / size);
     directions.push(direction);
     normals.push({ x: direction.y * side * radius, y: -direction.x * side * radius });
@@ -140,31 +141,31 @@ export function offsetShape(source: Shape, distance: number, join: OffsetJoin): 
     } else {
       const intersection = lineIntersection(a, directions[prev], b, directions[next]) ?? (near(a, b) ? a : null);
       if (!intersection || length(sub(intersection, input[i])) > Math.max(radius * 10, 0.01))
-        throw Error("Sharp corner creates an excessive spike; try Rounded corners or a smaller distance.");
+        throw new ModelError("errors.offset.spike");
       incoming[i] = outgoing[i] = intersection;
       push(result, intersection);
     }
   }
   if (!closed) push(result, add(input.at(-1)!, normals.at(-1)!));
   if (closed && near(result[0], result.at(-1)!)) result.pop();
-  if (result.length < (closed ? 3 : 2)) throw Error("Offset collapses the outline.");
+  if (result.length < (closed ? 3 : 2)) throw new ModelError("errors.offset.collapses");
   for (let i = 0; i < count; i++) {
     const start = closed ? outgoing[i] : i === 0 ? add(input[0], normals[0]) : outgoing[i];
     const endIndex = (i + 1) % input.length;
     const end = closed ? incoming[endIndex] : i === count - 1 ? add(input.at(-1)!, normals.at(-1)!) : incoming[endIndex];
     if (!start || !end || dot(sub(end, start), directions[i]) <= EPS)
-      throw Error("Offset collapses or reverses part of the outline.");
+      throw new ModelError("errors.offset.reverses");
   }
   for (let i = 0; i < result.length - (closed ? 0 : 1); i++) {
     const a = result[i], b = result[(i + 1) % result.length];
     for (let j = i + 2; j < result.length - (closed ? 0 : 1); j++) {
       if (closed && i === 0 && j === result.length - 1) continue;
-      if (crossing(a, b, result[j], result[(j + 1) % result.length])) throw Error("Offset intersects itself.");
+      if (crossing(a, b, result[j], result[(j + 1) % result.length])) throw new ModelError("errors.offset.selfIntersection");
     }
   }
-  if (closed && Math.sign(area(result)) !== Math.sign(signedArea)) throw Error("Offset collapses the outline.");
+  if (closed && Math.sign(area(result)) !== Math.sign(signedArea)) throw new ModelError("errors.offset.collapses");
   const points = closed ? [...result, result[0]] : result;
-  if (points.length > 10000) throw Error("Offset exceeds document point limit.");
+  if (points.length > 10000) throw new ModelError("errors.offset.pointLimit");
   return {
     id: createId(), name: `${source.name.slice(0, 193)} offset`, kind: points.length === 2 ? "line" : "polyline",
     points, radius: 0, rotation: 0, strokeColor: source.strokeColor, strokeOpacity: source.strokeOpacity,

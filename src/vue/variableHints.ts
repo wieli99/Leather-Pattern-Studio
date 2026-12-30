@@ -1,6 +1,7 @@
 import type { ObjectDirective } from "vue";
 import { editor } from "../editor/instance";
 import type { VariableValue } from "../model/variables";
+import { t } from "../i18n";
 
 /**
  * Suggest `{name}` variables while typing after `{`. Number fields list number variables;
@@ -118,7 +119,7 @@ export const variableHints: ObjectDirective<HTMLInputElement | HTMLTextAreaEleme
     list.id = `variable-hints-${++counter}`;
     list.className = "variable-hints";
     list.role = "listbox";
-    list.setAttribute("aria-label", "Variables");
+    list.setAttribute("aria-label", t("variables.hintsLabel"));
     list.hidden = true;
     document.body.append(list);
     const state: State = { list, items: [], highlight: -1, options: binding.value, cleanup: () => {} };

@@ -1,6 +1,11 @@
 <script setup lang="ts">
-/** Icon for a tool catalog entry (see `toolCatalog.ts`). */
-withDefaults(defineProps<{ id: string; size?: number }>(), { size: 22 });
+/** Icon for a tool catalog entry (see `toolCatalog.ts`) or a plugin tool. */
+import { computed } from "vue";
+import { findPluginTool, isPluginKey } from "../plugins/registry";
+const props = withDefaults(defineProps<{ id: string; size?: number }>(), { size: 22 });
+/** A plug, for plugin tools without an icon of their own. */
+const plug = "M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5";
+const pluginIcon = computed(() => isPluginKey(props.id) ? findPluginTool(props.id)?.item.icon || plug : undefined);
 </script>
 <template>
   <svg
@@ -14,7 +19,8 @@ withDefaults(defineProps<{ id: string; size?: number }>(), { size: 22 });
     :stroke-linejoin="id === 'path-copy' ? 'round' : undefined"
     aria-hidden="true"
   >
-    <path v-if="id === 'rectangular-array'" d="M3 3h6v6H3ZM15 3h6v6h-6ZM3 15h6v6H3ZM15 15h6v6h-6Z" />
+    <path v-if="pluginIcon" :d="pluginIcon" />
+    <path v-else-if="id === 'rectangular-array'" d="M3 3h6v6H3ZM15 3h6v6h-6ZM3 15h6v6H3ZM15 15h6v6h-6Z" />
     <template v-else-if="id === 'radial-array'">
       <circle cx="12" cy="12" r="7.5" stroke-dasharray="2 3" stroke-width="1" />
       <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="var(--panel)" stroke-width=".6" />

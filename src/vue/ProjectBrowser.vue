@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Desktop project browser listing the projects folder; Open shows it when a folder is set. */
 import { computed, nextTick, ref } from "vue";
+import { errorText } from "../i18n";
 import { editor } from "../editor/instance";
 import { listProjects, useProjectsFolder, type ProjectEntry } from "../projectsFolder";
 const folder = useProjectsFolder();
@@ -24,7 +25,7 @@ async function load() {
     if (id !== request) return;
     entries.value = [];
     truncated.value = false;
-    error.value = e instanceof Error ? e.message : String(e);
+    error.value = errorText(e);
   } finally {
     if (id === request) loading.value = false;
   }
@@ -69,8 +70,8 @@ function modified(time: number | null) {
 }
 </script>
 <template>
-  <dialog ref="dialog" class="project-browser" aria-label="Projects" @close="request++">
-    <h2>Projects</h2>
+  <dialog ref="dialog" class="project-browser" :aria-label="$t('projects.title')" @close="request++">
+    <h2>{{ $t("projects.title") }}</h2>
     <p v-if="folder.status.value" class="project-browser-folder" :title="folder.status.value.path">
       {{ folder.status.value.path }}
     </p>
@@ -78,30 +79,30 @@ function modified(time: number | null) {
       ref="filter"
       v-model="query"
       type="search"
-      aria-label="Filter projects"
-      placeholder="Filter projects"
+      :aria-label="$t('projects.filter')"
+      :placeholder="$t('projects.filter')"
       @keydown.enter.prevent="loading || choose(shown[0])"
     />
-    <p v-if="loading && !entries.length" role="status">Loading projects…</p>
+    <p v-if="loading && !entries.length" role="status">{{ $t("projects.loading") }}</p>
     <p v-else-if="error" role="status">{{ error }}</p>
-    <p v-else-if="!entries.length" role="status">No projects in this folder yet. Projects you save in it appear here.</p>
-    <p v-else-if="!shown.length" role="status">No projects match “{{ query.trim() }}”.</p>
-    <ul v-if="shown.length" class="project-list" aria-label="Projects in the folder">
+    <p v-else-if="!entries.length" role="status">{{ $t("projects.empty") }}</p>
+    <p v-else-if="!shown.length" role="status">{{ $t("projects.noMatch", { query: query.trim() }) }}</p>
+    <ul v-if="shown.length" class="project-list" :aria-label="$t('projects.list')">
       <li v-for="entry in shown" :key="entry.path">
         <button type="button" :title="entry.path" @click="choose(entry)">
           <span class="project-name">{{ displayName(entry.name) }}</span>
           <span class="project-meta">
-            <span v-if="entry.folder">{{ entry.folder }} · </span>{{ modified(entry.modified) }}
+            <template v-if="entry.folder">{{ $t("projects.folderAndDate", { folder: entry.folder, date: modified(entry.modified) }) }}</template><template v-else>{{ modified(entry.modified) }}</template>
           </span>
         </button>
       </li>
     </ul>
-    <p v-if="truncated">Only part of this folder is listed. Choose a smaller folder, such as a subfolder of your vault, to see every project.</p>
+    <p v-if="truncated">{{ $t("projects.truncated") }}</p>
     <div class="project-browser-actions">
-      <button type="button" @click="close">Close</button>
-      <button type="button" @click="browse">Other location…</button>
-      <button v-if="error" type="button" :disabled="folder.busy.value" @click="chooseFolder">Choose folder…</button>
-      <button v-else type="button" :disabled="loading" @click="load">Refresh</button>
+      <button type="button" @click="close">{{ $t("common.close") }}</button>
+      <button type="button" @click="browse">{{ $t("projects.otherLocation") }}</button>
+      <button v-if="error" type="button" :disabled="folder.busy.value" @click="chooseFolder">{{ $t("projects.chooseFolder") }}</button>
+      <button v-else type="button" :disabled="loading" @click="load">{{ $t("common.refresh") }}</button>
     </div>
   </dialog>
 </template>

@@ -12,6 +12,7 @@ import {
   reorderTree,
   type ReorderDestination,
 } from "./reorder";
+import { ModelError } from "./message";
 export function movePrintTree(
   layout: PrintLayout,
   ids: string[],
@@ -20,7 +21,7 @@ export function movePrintTree(
   const tree = printTree(layout),
     roots = reorderRoots(tree, ids),
     moved = reorderIds(roots);
-  if (!roots.length) throw Error("No objects to move");
+  if (!roots.length) throw new ModelError("errors.objects.nothingToMove");
   const rows = printRows(layout);
   if (
     rows.some(
@@ -28,7 +29,7 @@ export function movePrintTree(
         r.locked && (moved.has(r.node.id) || r.node.id === destination.parent),
     )
   )
-    throw Error("Locked objects cannot move");
+    throw new ModelError("errors.objects.locked");
   // Moving across a live folder boundary changes that folder's membership, so
   // the folders gained or lost keep only individual links to their members.
   const origin = linkedPrintAncestors(tree, roots.map((n) => n.id));

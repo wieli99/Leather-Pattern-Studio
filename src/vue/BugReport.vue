@@ -3,6 +3,7 @@ import { openExternal, saveArtifact } from "../platform";
 import { computed, ref } from "vue";
 import { editor } from "../editor/instance";
 import { bugReport } from "../editor/bugReport";
+import { t, errorText } from "../i18n";
 const props = defineProps<{ printActive: boolean; iconOnly?: boolean; headless?: boolean }>();
 const dialog = ref<HTMLDialogElement>();
 const includeProject = ref(true), includeSystem = ref(true);
@@ -17,7 +18,7 @@ function open() {
   try {
     if (!editor.ready) throw Error("Project is not ready");
     project.value = JSON.stringify({ ...editor.document, ui: { collapsedGroupIds: [...editor.collapsedGroups] } }, null, 2);
-  } catch { error.value = "Project JSON is unavailable. You can still report the bug."; }
+  } catch { error.value = t("bugReport.projectUnavailable"); }
   dialog.value?.showModal();
 }
 defineExpose({ open });
@@ -26,28 +27,28 @@ function openGitHub() {
 }
 function download() {
   if (!project.value) return;
-  void saveArtifact(new Blob([project.value], { type: "application/json" }), "bug-report-project.json").catch(e => { error.value = String(e); });
+  void saveArtifact(new Blob([project.value], { type: "application/json" }), "bug-report-project.json").catch(e => { error.value = errorText(e); });
 }
 </script>
 <template>
-  <button v-if="!headless" :class="{ 'bug-icon-button': iconOnly }" @click="open" aria-label="Report a bug" title="Report a bug">
+  <button v-if="!headless" :class="{ 'bug-icon-button': iconOnly }" @click="open" :aria-label="$t('bugReport.title')" :title="$t('bugReport.title')">
     <svg v-if="iconOnly" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <path d="m8 3 2 3m6-3-2 3M4 9l4 2m12-2-4 2M3 15h5m13 0h-5M5 21l4-3m10 3-4-3" />
       <rect x="8" y="6" width="8" height="15" rx="4" /><path d="M8 11h8m-4 0v10" />
     </svg>
-    <span v-else>Report a bug</span>
+    <span v-else>{{ $t("bugReport.title") }}</span>
   </button>
-  <dialog ref="dialog" :aria-label="'Report a bug'">
-    <h2>Report a bug</h2>
-    <p>Choose what to include. GitHub opens a draft you can edit and submit. Submitted issues and project contents are public.</p>
-    <label><input v-model="includeProject" type="checkbox"> Include current project JSON</label>
-    <label><input v-model="includeSystem" type="checkbox"> Include system information</label>
+  <dialog ref="dialog" :aria-label="$t('bugReport.title')">
+    <h2>{{ $t("bugReport.title") }}</h2>
+    <p>{{ $t("bugReport.intro") }}</p>
+    <label><input v-model="includeProject" type="checkbox"> {{ $t("bugReport.includeProject") }}</label>
+    <label><input v-model="includeSystem" type="checkbox"> {{ $t("bugReport.includeSystem") }}</label>
     <p v-if="error" role="status">{{ error }}</p>
-    <p v-if="report.attachment">The project is too large for the link. Download it and attach it on GitHub.</p>
-    <button v-if="report.attachment" @click="download">Download project JSON</button>
+    <p v-if="report.attachment">{{ $t("bugReport.tooLarge") }}</p>
+    <button v-if="report.attachment" @click="download">{{ $t("bugReport.downloadProject") }}</button>
     <div class="report-actions">
-      <button @click="dialog?.close()">Close</button>
-      <button @click="openGitHub">Open GitHub issue</button>
+      <button @click="dialog?.close()">{{ $t("common.close") }}</button>
+      <button @click="openGitHub">{{ $t("bugReport.openIssue") }}</button>
     </div>
   </dialog>
 </template>

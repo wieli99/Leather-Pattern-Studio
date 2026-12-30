@@ -1,3 +1,4 @@
 import { Controller } from "./controller";
 export const editor = new Controller();
-void editor.initialize();
+/** Settles once the editor can be used, or has shown why it cannot. */
+export const editorStarted = editor.initialize();

@@ -15,7 +15,7 @@ function togglePanel() {
 <template>
   <button
     class="edge-tab edge-left"
-    :aria-label="left ? 'Hide tools' : 'Show tools'"
+    :aria-label="left ? $t('edges.hideTools') : $t('edges.showTools')"
     :aria-expanded="left"
     @click="left = !left"
   >
@@ -23,7 +23,7 @@ function togglePanel() {
   </button>
   <button
     class="edge-tab edge-right"
-    :aria-label="panel ? 'Hide inspector' : 'Show inspector'"
+    :aria-label="panel ? $t('edges.hideInspector') : $t('edges.showInspector')"
     :aria-expanded="panel"
     @click="togglePanel"
   >
@@ -36,7 +36,7 @@ function togglePanel() {
   </button>
   <button
     class="edge-tab edge-bottom"
-    :aria-label="bottom ? 'Hide status bar' : 'Show status bar'"
+    :aria-label="bottom ? $t('edges.hideStatusBar') : $t('edges.showStatusBar')"
     :aria-expanded="bottom"
     @click="bottom = !bottom"
   >

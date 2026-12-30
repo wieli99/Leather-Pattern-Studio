@@ -1,5 +1,6 @@
 import type { Bounds } from "./geometry";
 import type { Affine } from "../generated/Affine";
+import { ModelError } from "./message";
 
 export type ArrayKind = "rectangular" | "radial";
 export interface ArraySettings {
@@ -29,9 +30,9 @@ export function arrayPlacements(state: ArraySettings, box: Bounds): Affine[] {
     n < 2 ||
     n > 1001
   )
-    throw Error("Choose between 2 and 1,001 placements.");
+    throw new ModelError("errors.array.count");
   if (![state.angle, state.cx, state.cy].every(Number.isFinite))
-    throw Error("Enter finite values.");
+    throw new ModelError("errors.array.finite");
 
   if (state.kind === "rectangular") {
     const u = state.vector1,
@@ -43,7 +44,7 @@ export function arrayPlacements(state: ArraySettings, box: Bounds): Affine[] {
       (state.columns > 1 && Math.hypot(u.x, u.y) < 1e-9) ||
       (state.rows > 1 && Math.hypot(v.x, v.y) < 1e-9)
     )
-      throw Error("Choose nonzero array directions.");
+      throw new ModelError("errors.array.directions");
     return Array.from({ length: n - 1 }, (_, index) => {
       const i = index + 1,
         a = i % state.columns,
@@ -62,9 +63,7 @@ export function arrayPlacements(state: ArraySettings, box: Bounds): Affine[] {
   const cx = box.x + box.width / 2,
     cy = box.y + box.height / 2;
   if (!state.rotate && Math.hypot(cx - state.cx, cy - state.cy) < 1e-9)
-    throw Error(
-      "Move the center away from the selection to distribute unrotated copies.",
-    );
+    throw new ModelError("errors.array.center");
   // Total divides by item count for both full turns and partial sweeps.
   const step = state.step ? state.angle : state.angle / n;
   const angles = new Set<number>([0]);
@@ -73,7 +72,7 @@ export function arrayPlacements(state: ArraySettings, box: Bounds): Affine[] {
     const degrees = (((i * step) % 360) + 360) % 360;
     const key = Math.round(degrees * 1e8) % 36000000000;
     if (angles.has(key))
-      throw Error("Angles must produce distinct placements.");
+      throw new ModelError("errors.array.angles");
     angles.add(key);
     const t = (i * step * Math.PI) / 180,
       a = Math.cos(t),

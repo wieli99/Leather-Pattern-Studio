@@ -16,6 +16,12 @@ Circular arcs retain their center, defining radius point, rotation and signed sw
 
 Transform sessions are controller-owned previews. Selection does not activate a transform. Dedicated gizmos and numeric controls share a session; Apply commits once through Rust and cancellation invalidates pending worker responses. Version-5 shapes optionally store an affine matrix in Canvas convention (`x′ = a*x + c*y + e`, `y′ = b*x + d*y + f`), applied after primitive rotation about its local center. Parametric curve centers and basis vectors are transformed exactly for rendering, extrema, snapping, picking, and marquee selection. Primitives and inactive legacy metadata remain intact.
 
+## Plugins
+
+Plugins are single JavaScript files stored in their own IndexedDB database and loaded as `blob:` modules after the interface is mounted. They are deliberately not sandboxed: they share the page, its network access and, on the desktop, the webview's native commands. The [plugin guide](plugins.md) describes the public API.
+
+`src/plugins/registry.ts` holds what running plugins added. The interface reads it to build the tool rail, sidebar, header and tool search, and shows its built-in order while it is empty. Plugin tools use the same preview session as built-in tools: the controller recomputes the preview from the unchanged document and commits it through Rust as one transaction. Plugin callbacks run guarded, so an error is reported against its plugin. A marker kept during startup detects plugins that froze the editor and pauses all plugins on the next start.
+
 ## Stitch runs and transfer placement
 
 Format 21 stores repeatable transfer placement instances with a rigid angle and offset in piece-relative millimetres. The piece frame removes layout translation/rotation while retaining physical shape geometry. Each assignment references one source line and receiving piece; multiple placements for the same pair are supported. Format-20 point-pair registration is migration-only, with invalid legacy data retained behind a warning.

@@ -57,8 +57,8 @@ function openChange(value: boolean) {
           <button
             type="button"
             class="popover-pin"
-            :aria-label="`Keep ${label} open`"
-            :title="pinned ? 'Unpin: close when clicking elsewhere' : `Pin: keep open while you work (click ${label} to close)`"
+            :aria-label="$t('popover.keepOpen', { label })"
+            :title="pinned ? $t('popover.unpin') : $t('popover.pin', { label })"
             :aria-pressed="pinned"
             @click="pinned = !pinned"
           >

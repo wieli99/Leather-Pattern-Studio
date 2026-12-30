@@ -1,3 +1,4 @@
+import { t, errorText } from "../i18n";
 import { receivingWarnings, receivingStitches, resolvedStitchGroups, holeAppearance, holeMark as effectiveHoleMark, holeTouchesEdge, stitchEdgeContacts } from "../model/stitchLayers";
 import { applyMatrix, shapeMatrix } from "../model/geometry";
 import type { Controller } from "./controller";
@@ -133,7 +134,7 @@ export function drawStitches(
       const p = applyMatrix(shapeMatrix(s), s.points[0]);
       ctx.fillStyle = color("accent");
       ctx.font = `${14 / editor.zoom}px sans-serif`;
-      ctx.fillText(`⚠ ${error instanceof Error ? error.message : "Invalid stitching geometry"}`, p.x, p.y);
+      ctx.fillText(t("stitch.canvasWarning", { message: error instanceof Error ? errorText(error) : t("stitch.invalidGeometry") }), p.x, p.y);
     } finally {
       ctx.restore();
     }
@@ -155,7 +156,7 @@ export function drawStitches(
     if (!target || !transfer?.visible || editor.isHidden(target.id)) continue;
     const point=applyMatrix(shapeMatrix(target),target.points[0]);
     ctx.save(); ctx.fillStyle=color("accent"); ctx.font=`${13/editor.zoom}px sans-serif`;
-    ctx.fillText("⚠ Transfer needs attention",point.x,point.y-8/editor.zoom); ctx.restore();
+    ctx.fillText(t("stitch.canvasWarning", { message: t("stitch.transferAttention") }),point.x,point.y-8/editor.zoom); ctx.restore();
   }
   const placement=editor.stitch.transferPlacement,ghost=editor.stitchTransferGhost;
   if(placement && ghost && (editor.pointerInside || placement.phase==="placed")) {

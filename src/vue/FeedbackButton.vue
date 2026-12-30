@@ -4,7 +4,7 @@ import { openExternal } from "../platform";
 import { feedbackUrl } from "./feedback";
 </script>
 <template>
-  <button class="feedback-icon-button" aria-label="Feedback" title="Share feedback on GitHub (opens in a new tab)" @click="openExternal(feedbackUrl)">
+  <button class="feedback-icon-button" :aria-label="$t('header.feedback')" :title="$t('footer.feedbackTitle')" @click="openExternal(feedbackUrl)">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
       <path d="M4 5h16v11H10l-5 4v-4H4z" />
     </svg>

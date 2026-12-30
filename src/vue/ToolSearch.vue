@@ -30,8 +30,12 @@ import ReorderFloating from "./ReorderFloating.vue";
 import { useReorderDrag } from "./useReorderDrag";
 import ToolDocumentationAction from "./ToolDocumentationAction.vue";
 import { focusModelCanvas } from "./canvasFocus";
+import { arranged, isPluginKey, pluginTools } from "../plugins/registry";
+import { shortcutLabel } from "../plugins/shortcut";
 import {
-  toolCatalog as catalog,
+  toolCatalog,
+  toolName,
+  matchesTool,
   parseFavorites,
   defaultFavorites,
   favoritesStorageKey,
@@ -58,14 +62,18 @@ watch(
   },
   { deep: true },
 );
+/** Built-in and plugin tools, without those a plugin hides. */
+const catalog = computed(() => {
+  const tools: [id: string, shortcut: string][] = [
+    ...toolCatalog,
+    ...pluginTools.map(({ key, shortcut }): [string, string] => [key, shortcut ? shortcutLabel(shortcut) : ""]),
+  ];
+  return arranged("tools", tools.map((tool) => tool[0])).map((id) => tools.find((tool) => tool[0] === id)!);
+});
+/** Favorites whose tools exist right now; the others return when their plugin runs again. */
+const available = computed(() => favorites.value.filter((id) => catalog.value.some((tool) => tool[0] === id)));
 const results = computed(() =>
-  catalog.filter((t) =>
-    query.value
-      .toLowerCase()
-      .trim()
-      .split(/\s+/)
-      .every((word) => (t[1] + " " + t[3]).toLowerCase().includes(word)),
-  ),
+  catalog.value.filter((tool) => matchesTool(tool[0], query.value)),
 );
 async function show() {
   open.value = true;
@@ -107,8 +115,11 @@ function toggleFavorite(id: string) {
   add(id);
 }
 function add(id: string) {
-  if (favorites.value.length < 10 && !favorites.value.includes(id))
-    favorites.value = [...favorites.value, id];
+  if (available.value.length >= 10 || favorites.value.includes(id)) return;
+  // Full only because of absent tools: the new favorite takes the place of the last of them.
+  const absent = favorites.value.filter((other) => !available.value.includes(other));
+  const dropped = favorites.value.length >= 10 ? absent.at(-1) : undefined;
+  favorites.value = [...favorites.value.filter((other) => other !== dropped), id];
 }
 const dragging = ref("");
 const destination = ref(0);
@@ -139,9 +150,9 @@ const drag = useReorderDrag({
     return true;
   },
   drop() {
-    const ids = favorites.value.filter((id) => id !== dragging.value);
+    const ids = available.value.filter((id) => id !== dragging.value);
     ids.splice(destination.value, 0, dragging.value);
-    favorites.value = ids;
+    favorites.value = [...ids, ...favorites.value.filter((id) => !available.value.includes(id))];
   },
   end() {
     dragging.value = "";
@@ -152,8 +163,8 @@ const drag = useReorderDrag({
   horizontal: true,
 });
 const displayedFavorites = computed(() => {
-  if (!drag.state.value) return favorites.value;
-  const ids = favorites.value.filter((id) => id !== dragging.value);
+  if (!drag.state.value) return available.value;
+  const ids = available.value.filter((id) => id !== dragging.value);
   ids.splice(destination.value, 0, "__slot__");
   return ids;
 });
@@ -165,7 +176,7 @@ function start(e: PointerEvent, id: string) {
   drag.start(e, {
     width: b.width,
     height: b.height,
-    label: catalog.find((t) => t[0] === id)![1],
+    label: toolName(id),
     count: 1,
   });
 }
@@ -186,31 +197,31 @@ onBeforeUnmount(() => {
           align="start"
           :side-offset="10"
           :collision-padding="12"
-          aria-label="Search tools"
+          :aria-label="$t('toolSearch.label')"
           @open-auto-focus.prevent="input?.focus()"
           @keydown="navigate"
         >
           <input
             ref="input"
             v-model="query"
-            aria-label="Search tools"
-            placeholder="Search tools…"
+            :aria-label="$t('toolSearch.label')"
+            :placeholder="$t('toolSearch.placeholder')"
           />
           <div class="search-results">
-            <p v-if="!results.length">No tools found.</p>
+            <p v-if="!results.length">{{ $t("toolSearch.noResults") }}</p>
             <ContextMenuRoot v-for="tool in results" :key="tool[0]"
               ><ContextMenuTrigger as-child
                 ><div class="search-row">
                   <FavoriteToolButton
                     :id="tool[0]"
-                    :label="tool[1]"
-                    :shortcut="tool[2]"
+                    :label="toolName(tool[0])"
+                    :shortcut="tool[1]"
                     @activated="close"
                   />
                   <DropdownMenuRoot :modal="false"
                     ><DropdownMenuTrigger
                       class="search-options"
-                      :aria-label="'Options for ' + tool[1]"
+                      :aria-label="$t('toolSearch.options', { tool: toolName(tool[0]) })"
                       >…</DropdownMenuTrigger
                     >
                     <DropdownMenuPortal
@@ -221,7 +232,7 @@ onBeforeUnmount(() => {
                         :side-offset="6"
                         :collision-padding="12"
                       >
-                        <DropdownMenuItem as-child
+                        <DropdownMenuItem v-if="!isPluginKey(tool[0])" as-child
                           ><ToolDocumentationAction :id="tool[0]"
                         /></DropdownMenuItem>
                         <DropdownMenuItem as-child
@@ -229,21 +240,21 @@ onBeforeUnmount(() => {
                             :adding="!favorites.includes(tool[0])"
                             :disabled="
                               !favorites.includes(tool[0]) &&
-                              favorites.length >= 10
+                              available.length >= 10
                             "
                             @click="toggleFavorite(tool[0])"
                         /></DropdownMenuItem> </DropdownMenuContent></DropdownMenuPortal
                   ></DropdownMenuRoot></div></ContextMenuTrigger
               ><ContextMenuPortal
                 ><ContextMenuContent class="search-action-menu">
-                  <ContextMenuItem as-child
+                  <ContextMenuItem v-if="!isPluginKey(tool[0])" as-child
                     ><ToolDocumentationAction :id="tool[0]"
                   /></ContextMenuItem>
                   <ContextMenuItem as-child
                     ><FavoriteMenuAction
                       :adding="!favorites.includes(tool[0])"
                       :disabled="
-                        !favorites.includes(tool[0]) && favorites.length >= 10
+                        !favorites.includes(tool[0]) && available.length >= 10
                       "
                       @click="
                         toggleFavorite(tool[0])
@@ -254,11 +265,11 @@ onBeforeUnmount(() => {
       <div
         class="transform-toolbox"
         role="toolbar"
-        aria-label="Transform selection"
+        :aria-label="$t('toolSearch.toolbar')"
       >
         <PopoverTrigger
-          aria-label="Search tools"
-          title="Search tools (F)"
+          :aria-label="$t('toolSearch.label')"
+          :title="$t('toolSearch.title')"
           aria-keyshortcuts="f"
           @click="query = ''"
           ><svg

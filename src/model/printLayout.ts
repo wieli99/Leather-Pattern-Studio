@@ -39,6 +39,7 @@ export type { PrintLayout } from "../generated/PrintLayout";
 import type { PrintPlacement } from "../generated/PrintPlacement";
 import type { PrintNode } from "../generated/PrintNode";
 import type { PrintLayout } from "../generated/PrintLayout";
+import { ModelError } from "./message";
 
 /** Page coordinates describe adjoining printable areas, independent of screen gutters. */
 export function printableSize(
@@ -53,7 +54,7 @@ export function printableSize(
     width > 5000 ||
     height > 5000
   ) {
-    throw Error("Paper must have a positive printable area");
+    throw new ModelError("errors.print.printableArea");
   }
   return { width: width - 2 * margin, height: height - 2 * margin };
 }
@@ -86,7 +87,7 @@ export function pagesForBounds(
     (right - left + 1) * (bottom - top + 1) >
     (touched ? 50000 : MAX_PRINT_PAGES)
   ) {
-    throw Error("Print layout exceeds 500 pages");
+    throw new ModelError("errors.print.pageLimit");
   }
   const pages = new Map(
     layout.pages.map((page) => [`${page.column}:${page.row}`, page]),
@@ -96,11 +97,11 @@ export function pagesForBounds(
       const page = { column, row };
       if (!touched || touched(page)) pages.set(`${column}:${row}`, page);
       if (pages.size > MAX_PRINT_PAGES)
-        throw Error("Print layout exceeds 500 pages");
+        throw new ModelError("errors.print.pageLimit");
     }
   }
   if (pages.size > MAX_PRINT_PAGES)
-    throw Error("Print layout exceeds 500 pages");
+    throw new ModelError("errors.print.pageLimit");
   return [...pages.values()].sort(
     (a, b) => a.row - b.row || a.column - b.column,
   );
@@ -332,7 +333,7 @@ export function importPrintNode(
   y: number,
 ): PrintLayout {
   const source = findSource(sourceNodes(doc), sourceId);
-  if (!source) throw Error("Source no longer exists");
+  if (!source) throw new ModelError("errors.print.sourceGone");
   const instances = [...layout.instances];
   const shapes = doc.shapes.filter((s) =>
     sourceShapeIds(source).includes(s.id),
@@ -410,7 +411,7 @@ export function unlinkPrintNode(
   const instances = layout.instances.map((item) => {
     if (!affected.has(item.id) || item.snapshot) return item;
     const shape = doc.shapes.find((s) => s.id === item.sourceId);
-    if (!shape) throw Error("Source no longer exists");
+    if (!shape) throw new ModelError("errors.print.sourceGone");
     return {
       ...item,
       snapshot: structuredClone({

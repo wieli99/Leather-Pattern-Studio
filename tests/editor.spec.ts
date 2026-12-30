@@ -339,9 +339,12 @@ test("inline rename controls download filename", { tag: "@manual" }, async ({ pa
   await ready(page);
   await page.evaluate(() => { delete (window as any).showSaveFilePicker; });
   const filename = page.getByLabel("Project filename");
-  const before = await filename.boundingBox();
+  const before = (await filename.boundingBox())!;
   await filename.click();
-  expect(await filename.boundingBox()).toEqual(before);
+  const after = (await filename.boundingBox())!;
+  expect({ x: after.x, y: after.y, height: after.height }).toEqual({ x: before.x, y: before.y, height: before.height });
+  // WebKit recomputes a size-based input width once on first focus, which can round it up by 1px.
+  expect(Math.abs(after.width - before.width)).toBeLessThanOrEqual(1);
   await expect(filename).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await filename.fill("Cancelled");
   await filename.press("Escape");

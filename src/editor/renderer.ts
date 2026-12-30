@@ -14,7 +14,8 @@ import { outlineDash } from "../model/outlineStyle";
 import { isClosedShape } from "../model/closedShape";
 import { drawStitches } from "./stitchRenderer";
 import { isCurve, cubicSegments } from "../model/curves";
-import { snappedAxes } from "./snapping";
+import { snappedAxes, snapLabel } from "./snapping";
+import { t } from "../i18n";
 import type { Controller } from "./controller";
 import {
   bounds,
@@ -824,11 +825,11 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
       ctx.stroke();
       const axes = snappedAxes(target);
       ctx.beginPath();
-      if (axes.includes("X axis")) {
+      if (axes.includes("x")) {
         ctx.moveTo(point.x - 10, point.y);
         ctx.lineTo(point.x + 10, point.y);
       }
-      if (axes.includes("Y axis")) {
+      if (axes.includes("y")) {
         ctx.moveTo(point.x, point.y - 10);
         ctx.lineTo(point.x, point.y + 10);
       }
@@ -838,17 +839,16 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
             .map((guide) => {
               const name =
                 editor.document.shapes.find((s) => s.id === guide.objectId)
-                  ?.name ?? "Object";
-              return `${guide.alignment} · ${name}`;
+                  ?.name ?? t("snap.object");
+              return t("snap.guideLabel", { alignment: snapLabel(guide.alignment), object: name });
             })
             .join(" / ")
         : "";
       const label =
         smartLabel ||
-        (editor.snapKind === "vertex"
-          ? "Endpoint / vertex"
-          : editor.snapKind[0].toUpperCase() + editor.snapKind.slice(1)) +
-          (axes.length ? ` · ${axes.join(" + ")}` : "");
+        (axes.length
+          ? t("snap.onAxes", { snap: snapLabel(editor.snapKind), axes: axes.map((axis) => t(`snap.axes.${axis}`)).join(" + ") })
+          : snapLabel(editor.snapKind));
       ctx.fillText(
         label,
         Math.max(
@@ -862,7 +862,9 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
     ctx.font = "11px system-ui";
     ctx.fillStyle = color("muted");
     ctx.fillText(
-      `${editor.formatLength(editor.gridSize)} ${editor.unitSymbol} grid${spacing !== editor.gridSize ? ` · shown every ${editor.formatLength(spacing)} ${editor.unitSymbol}` : ""}`,
+      spacing !== editor.gridSize
+        ? t("editor.gridShownEvery", { size: editor.formatLength(editor.gridSize), shown: editor.formatLength(spacing), unit: editor.unitSymbol })
+        : t("editor.grid", { size: editor.formatLength(editor.gridSize), unit: editor.unitSymbol }),
       editor.rulers ? 30 : 14,
       h - 10,
     );
@@ -874,7 +876,7 @@ export function attachRenderer(canvas: HTMLCanvasElement, editor: Controller) {
         text =
           g.kind === "scale"
             ? `${((g.factor ?? 1) * 100).toFixed(1)}%`
-            : editor.message.replace("Rotation ", "");
+            : editor.gestureReadout;
       drawTransformReadout(ctx, point, text, color("panel"), color("accent"));
     }
     ctx.save();

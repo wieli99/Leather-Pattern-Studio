@@ -38,6 +38,10 @@ Lay your pieces out on print tabs as linked copies. When you change the pattern,
 
 ![Print layout with linked pattern pieces, dimensions, labels, and size guides](public/manual/images/print-layout.png)
 
+## Make it yours
+
+Use the editor and its manual in English, German, French, Spanish or Italian. If you miss a tool, write it: a [plugin](docs/plugins.md) is a single JavaScript file that can add tools, panels and file formats or rearrange the interface.
+
 ## Get started
 
 [Open the app](https://studio.leather-pattern.at) and follow [Your first pattern](https://studio.leather-pattern.at/manual/index.html#getting-started). In a few minutes you go from a blank canvas to a rounded, stitched piece ready to print. The full manual is one click away on the **?** button, offline included.
@@ -58,7 +62,7 @@ tools/dev/run.sh fast    # type check and unit tests
 tools/dev/run.sh check   # Rust tests, production build and browser tests
 ```
 
-See the [contributor guidelines](AGENTS.md), [architecture notes](docs/architecture.md) and [development workflow](docs/deployment.md) for more. Pull requests go to `dev`.
+See the [contributor guidelines](AGENTS.md), [architecture notes](docs/architecture.md), [plugin guide](docs/plugins.md) and [development workflow](docs/deployment.md) for more. Pull requests go to `dev`.
 
 ## License
 

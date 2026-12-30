@@ -1,6 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { focusModelCanvas } from "./canvasFocus";
 import { editor } from "../editor/instance";
+import { handlePluginShortcut } from "../plugins/tools";
 import { tools, groupKeys, transformShortcuts } from "./tools";
 export function handleShortcut(e: KeyboardEvent, openHelp: () => void) {
   if (
@@ -71,6 +72,8 @@ export function handleShortcut(e: KeyboardEvent, openHelp: () => void) {
     e.preventDefault(); editor.cancelPivotPlacement(); return;
   }
   const canvas = target.tagName === "CANVAS";
+  if (!session && !editor.placingPivot && !editor.pending.length && !editor.drawingDown && !editor.busy &&
+      handlePluginShortcut(e, canvas)) return;
   const objectDelete =
     target.closest(".objects button") !== null &&
     ["Delete", "Backspace"].includes(e.key);
@@ -188,7 +191,7 @@ export function handleShortcut(e: KeyboardEvent, openHelp: () => void) {
       editor.activateAlign();
       return;
     }
-    if (transformShortcuts.some((item) => item[2].toLowerCase() === k)) {
+    if (transformShortcuts.some((item) => item[1].toLowerCase() === k)) {
       e.preventDefault();
       // Segments take every transform except Corners, which needs whole objects.
       if (editor.segmentMode) {

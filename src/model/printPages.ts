@@ -10,6 +10,7 @@ import {
   type PrintPage,
   type PrintNode,
 } from "./printLayout";
+import { ModelError } from "./message";
 export const pageKey = (p: PrintPage) => `${p.column},${p.row}`;
 export const numberedPages = (l: PrintLayout) =>
   [...l.pages].sort((a, b) => a.row - b.row || a.column - b.column);
@@ -61,7 +62,7 @@ export function movePrintPage(
   axis: "x" | "y",
 ): PrintLayout {
   if (!l.pages.some((p) => pageKey(p) === pageKey(source)))
-    throw Error("Page no longer exists");
+    throw new ModelError("errors.print.pageGone");
   const contents = pageContents(doc, l),
     sourceItems = new Set(
       contents
@@ -75,9 +76,7 @@ export function movePrintPage(
         p.items.some((i) => sourceItems.has(i.instance.id)),
     )
   )
-    throw Error(
-      "Cannot move a page containing an object that spans other pages",
-    );
+    throw new ModelError("errors.print.spanningPage");
   if (pageKey(source) === pageKey(target)) return l;
   const remaining = l.pages.filter((p) => pageKey(p) !== pageKey(source));
   if (
@@ -87,7 +86,7 @@ export function movePrintPage(
         Math.abs(p.column - target.column) + Math.abs(p.row - target.row) === 1,
     )
   )
-    throw Error("Drop at a page insertion edge");
+    throw new ModelError("errors.print.insertionEdge");
   const changes = new Map<string, PrintPage>();
   // Compact only the contiguous run following the removed sheet.
   let gap = { ...source };
@@ -134,9 +133,7 @@ export function movePrintPage(
       };
     });
     if (moves.some((m) => m.x !== moves[0].x || m.y !== moves[0].y))
-      throw Error(
-        "Insertion would split an object shared by neighbouring pages",
-      );
+      throw new ModelError("errors.print.splitObject");
     if (moves.length) deltas.set(item.id, moves[0]);
   }
   function groups(nodes: PrintNode[]): PrintNode[] {

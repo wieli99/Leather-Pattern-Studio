@@ -19,8 +19,8 @@ function choose(action: AlignAction, event: MouseEvent) {
 <template>
   <ToolPopover
     class="align-options"
-    heading="Align and distribute"
-    aria-label="Align and distribute settings"
+    :heading="$t('align.heading')"
+    :aria-label="$t('popover.settings', { tool: $t('align.heading') })"
     :apply-disabled="!e.canApplyAlign"
     :apply="() => editor.applyAlign()"
     :cancel="() => editor.cancel()"
@@ -39,6 +39,6 @@ function choose(action: AlignAction, event: MouseEvent) {
       @reference="editor.setAlignReference($event)"
       @gap="editor.setAlignGap($event)"
     />
-    <small v-if="(e.align?.x || e.align?.y) && !e.align?.draft && !e.objectPicker" role="status">Already arranged this way.</small>
+    <small v-if="(e.align?.x || e.align?.y) && !e.align?.draft && !e.objectPicker" role="status">{{ $t("align.alreadyArranged") }}</small>
   </ToolPopover>
 </template>

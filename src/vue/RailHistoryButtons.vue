@@ -19,24 +19,24 @@ function history(action: "undo" | "redo") {
 </script>
 <template>
   <RailButton
-    title="Undo (Ctrl/⌘+Z)"
-    aria-label="Undo"
+    :title="$t('history.undoTitle')"
+    :aria-label="$t('history.undo')"
     :disabled="!e.canUndo || busy"
     @click="history('undo')"
   >
     ↶
   </RailButton>
   <RailButton
-    title="Redo (Ctrl/⌘+Shift+Z)"
-    aria-label="Redo"
+    :title="$t('history.redoTitle')"
+    :aria-label="$t('history.redo')"
     :disabled="!e.canRedo || busy"
     @click="history('redo')"
   >
     ↷
   </RailButton>
   <RailButton
-    title="Fit (Ctrl/⌘+Shift+F)"
-    aria-label="Fit"
+    :title="$t('history.fitTitle')"
+    :aria-label="$t('history.fit')"
     :disabled="fitDisabled"
     @click="fit()"
   >

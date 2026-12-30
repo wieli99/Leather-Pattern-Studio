@@ -2,7 +2,11 @@
 import { computed } from "vue";
 import { editor } from "../editor/instance";
 import { useEditor } from "./useEditor";
-import { toolCatalog } from "./toolCatalog";
+import { toolCatalog, toolName } from "./toolCatalog";
+import { t } from "../i18n";
+import { findPluginTool } from "../plugins/registry";
+import { activatePluginTool, pluginToolAvailable } from "../plugins/tools";
+import { shortcutLabel } from "../plugins/shortcut";
 import ToolIcon from "./ToolIcon.vue";
 import type { SegmentTransformTool } from "../editor/controller";
 const props = defineProps<{ id: string; label?: string; shortcut?: string }>();
@@ -10,14 +14,11 @@ const emit = defineEmits<{ activated: [] }>();
 const e = useEditor();
 type Transform = "move" | "rotate" | "scale" | "mirror" | "corner";
 type Operation = "subtract" | "intersect" | "exclude";
-const operationTitles: Record<Operation, string> = {
-  subtract: "Subtract: remove other objects from the target",
-  intersect: "Intersect: keep the area shared by all objects",
-  exclude: "Exclude (XOR): keep areas covered an odd number of times",
-};
 /** How each catalog tool is enabled, shown as pressed and started. */
 const behavior = computed((): { disabled: boolean; pressed: boolean; activate: () => unknown; title?: string } | null => {
   const ed = e.value, id = props.id;
+  const plugin = findPluginTool(id);
+  if (plugin) return { disabled: !pluginToolAvailable(plugin), pressed: ed.pluginTool?.key === id, activate: () => activatePluginTool(id) };
   switch (id) {
     case "rectangular-array": case "radial-array": {
       const kind = id === "rectangular-array" ? "rectangular" : "radial";
@@ -37,17 +38,15 @@ const behavior = computed((): { disabled: boolean; pressed: boolean; activate: (
       pressed: ed.calibrationActive,
       activate: () => editor.activateCalibration(),
       title: ed.calibrationUnavailable
-        ? `Calibrate image: ${ed.calibrationUnavailable.charAt(0).toLowerCase()}${ed.calibrationUnavailable.slice(1)}`
-        : "Calibrate image: set the scale from two points and their known distance",
+        ? t(`favorites.calibrateUnavailable.${ed.calibrationUnavailable}`)
+        : t("favorites.calibrate"),
     };
     case "trim": return { disabled: !ed.canTrim, pressed: ed.trimMode && !ed.mergeMode, activate: () => editor.activateTrim() };
     case "join": return {
       disabled: !ed.canJoin || ed.busy,
       pressed: ed.mergeMode && (!ed.booleanOperation || ed.booleanOperation === "union"),
       activate: () => editor.activateMerge(),
-      title: ed.canJoin
-        ? "Join (J): combine closed outlines or join compatible open paths"
-        : "Join (J) requires an unlocked closed outline or joinable path without stitches",
+      title: ed.canJoin ? t("favorites.join") : t("favorites.joinUnavailable"),
     };
     case "subtract": case "intersect": case "exclude": {
       const operation: Operation = id;
@@ -55,13 +54,17 @@ const behavior = computed((): { disabled: boolean; pressed: boolean; activate: (
         disabled: !ed.canBoolean || ed.busy,
         pressed: ed.booleanOperation === operation,
         activate: () => editor.activateBoolean(operation),
-        title: ed.canBoolean ? operationTitles[operation] : "Requires closed, unlocked outlines without active stitching",
+        title: ed.canBoolean ? t(`favorites.${operation}`) : t("favorites.booleanUnavailable"),
       };
     }
   }
   return null;
 });
-const entry = computed(() => toolCatalog.find((tool) => tool[0] === props.id));
+const entry = computed((): [id: string, shortcut: string] | undefined => {
+  const plugin = findPluginTool(props.id);
+  if (plugin) return [plugin.key, plugin.shortcut ? shortcutLabel(plugin.shortcut) : ""];
+  return toolCatalog.find((tool) => tool[0] === props.id);
+});
 function activate() {
   emit("activated");
   behavior.value?.activate();
@@ -71,10 +74,10 @@ function activate() {
   <button
     v-if="behavior && entry"
     :disabled="behavior.disabled"
-    :aria-label="entry[1]"
-    :title="behavior.title ?? (entry[2] ? `${entry[1]} (${entry[2]})` : entry[1])"
+    :aria-label="toolName(id)"
+    :title="behavior.title ?? (entry[1] ? $t('favorites.withShortcut', { tool: toolName(id), key: entry[1] }) : toolName(id))"
     :aria-pressed="behavior.pressed"
-    :aria-keyshortcuts="entry[2] ? entry[2].toLowerCase() : undefined"
+    :aria-keyshortcuts="entry[1] ? entry[1].toLowerCase().replace('ctrl', 'control') : undefined"
     @click="activate"
   >
     <ToolIcon :id="id" />

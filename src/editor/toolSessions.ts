@@ -18,6 +18,15 @@ export interface OffsetSession {
   /** An offset outline dragged to change the distance. */
   drag: { start: Point; distance: number; normal: Point } | null;
 }
+/** An open plugin tool. The plugin host supplies `compute`, so the editor needs no plugin code. */
+export interface PluginToolSession {
+  /** Registry key of the tool, such as `card-slots/slots`. */
+  key: string;
+  /** Builds the previewed document from the unchanged one, or throws a message for the panel. */
+  compute: (document: Doc) => Doc;
+  draft: Doc | null;
+  error: string;
+}
 export interface AlignSession {
   /** One horizontal and one vertical choice, previewed together from the unchanged document. */
   x: AlignAction | null;

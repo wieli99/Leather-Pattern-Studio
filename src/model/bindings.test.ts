@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { messageText } from "../i18n";
 import { construct } from "../editor/construction";
 import { moveShape } from "./geometry";
 import { getProperty } from "./propertySetters";
@@ -34,8 +35,8 @@ describe("property links", () => {
   });
   it("reports out-of-range values and locked objects instead of applying them", () => {
     const shape = withBinding(card(), "width", { property: "width", expression: "{card_w}", unit: "mm" });
-    expect(recompute(doc(vars("-5"), [shape])).problems[0].message).toBe("Width of '{brand} card' must be ≥ 0.001 mm");
-    expect(recompute(doc(vars("90"), [shape]), () => true).problems[0].message).toMatch("Unlock");
+    expect(messageText(recompute(doc(vars("-5"), [shape])).problems[0].message)).toBe("Width of '{brand} card' must be ≥ 0.001 mm");
+    expect(messageText(recompute(doc(vars("90"), [shape]), () => true).problems[0].message)).toMatch("Unlock");
   });
   it("removes a link when the formula has no variables", () => {
     const shape = withBinding(linked(), "width", { property: "width", expression: "20", unit: "mm" });
@@ -52,7 +53,7 @@ describe("property links", () => {
     const shifted = { ...start, shapes: [{ ...start.shapes[0], ...moveShape(start.shapes[0], 5, 0) }] };
     const result = pruneBindings(shifted);
     expect(result.doc.shapes[0].bindings?.map((b) => b.property)).toEqual(["width"]);
-    expect(result.removed[0].message).toBe("Unlinked position x of '{brand} card' from {card_w}");
+    expect(messageText(result.removed[0].message)).toBe("Unlinked position x of '{brand} card' from {card_w}");
   });
   it("renames references everywhere", () => {
     const renamed = renameVariable(renameVariable(doc(vars(), [linked()]), "w", "width"), "b", "maker");

@@ -25,9 +25,9 @@ test("circle quadrants are distinct from centers", () => {
   expect(points.filter((p) => p.kind === "quadrant")).toHaveLength(4);
 });
 test("axis snap markers distinguish horizontal, vertical, origin and off-axis positions", () => {
-  expect(snappedAxes({ x: 12, y: 0 })).toEqual(["X axis"]);
-  expect(snappedAxes({ x: 0, y: -12 })).toEqual(["Y axis"]);
-  expect(snappedAxes({ x: 0, y: 0 })).toEqual(["X axis", "Y axis"]);
+  expect(snappedAxes({ x: 12, y: 0 })).toEqual(["x"]);
+  expect(snappedAxes({ x: 0, y: -12 })).toEqual(["y"]);
+  expect(snappedAxes({ x: 0, y: 0 })).toEqual(["x", "y"]);
   expect(snappedAxes({ x: 0.1, y: 0.1 })).toEqual([]);
 });
 

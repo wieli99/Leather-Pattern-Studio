@@ -1,4 +1,6 @@
 import type { Doc } from "../model/project";
+import { t } from "../i18n";
+import { versionMismatch } from "./workerErrors";
 export type Snapshot = {
   document: Doc;
   revision: number;
@@ -20,19 +22,21 @@ export class Core {
       const p = this.requests.get(e.data.id);
       if (!p) return;
       this.requests.delete(e.data.id);
-      e.data.error ? p.reject(Error(e.data.error)) : p.resolve(e.data.result);
+      e.data.error
+        ? p.reject(Error(e.data.error === versionMismatch ? t("core.versionMismatch") : e.data.error))
+        : p.resolve(e.data.result);
     };
     this.worker.onerror = (event) => {
       this.fail(
         new Error(
-          `Geometry worker failed: ${event.message || "unable to load worker"}. Reload the page to retry.`,
+          t("core.workerFailed", { reason: event.message || t("core.workerLoad") }),
         ),
       );
     };
     this.worker.onmessageerror = () =>
       this.fail(
         new Error(
-          "Geometry worker returned an unreadable response. Reload the page to retry.",
+          t("core.unreadable"),
         ),
       );
   }
@@ -52,7 +56,7 @@ export class Core {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         const error = new Error(
-          "Geometry engine did not respond within 15 seconds. Reload the page to retry; saved projects and recovery data are unchanged.",
+          t("core.timeout"),
         );
         this.fail(error);
         this.worker.terminate();

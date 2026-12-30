@@ -8,11 +8,12 @@ import {
 } from "./boolean";
 import type { Shape, Point } from "./project";
 import type { Cubic } from "./curves";
+import { ModelError } from "./message";
 
 /** Record the same outline as the renderer, preserving cubics in world millimetres. */
 export function booleanOutline(shape: Shape): BooleanOutline {
   if (!isClosedShape(shape))
-    throw Error("Boolean tools require closed outlines.");
+    throw new ModelError("errors.boolean.requireClosed");
   const matrix = shapeMatrix(shape),
     contours: BooleanOutline = [];
   let current: Point, start: Point;
@@ -88,7 +89,7 @@ export function booleanOutline(shape: Shape): BooleanOutline {
         Math.pow(0.001 / Math.max(radius, 0.001), 1 / 6),
       );
       const count = Math.max(1, Math.ceil(Math.abs(span) / step));
-      if (count > 10000) throw Error("Outline is too complex.");
+      if (count > 10000) throw new ModelError("errors.boolean.tooComplex");
       const first = at(a);
       if (!current) this.moveTo(first.x, first.y);
       else this.lineTo(first.x, first.y);

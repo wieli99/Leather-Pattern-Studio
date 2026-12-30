@@ -1,3 +1,4 @@
+import { ModelError } from "./message";
 export interface ReorderNode {
   id: string;
   children?: ReorderNode[];
@@ -52,7 +53,7 @@ export function reorderTree<T extends ReorderNode>(
   const roots = reorderRoots(tree, ids),
     removed = new Set(roots.map((n) => n.id));
   if (destination.parent !== null && reorderIds(roots).has(destination.parent))
-    throw Error("Cannot move a group into itself");
+    throw new ModelError("errors.objects.groupIntoItself");
   let inserted = false;
   function visit(nodes: readonly T[], parent: string | null): T[] {
     const remaining = nodes

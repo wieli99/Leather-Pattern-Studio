@@ -15,6 +15,7 @@ import { edgeMeasurements } from "../model/edgeMeasurements";
 import { editEdge } from "../model/editEdge";
 import { segmentKey } from "../model/trim";
 import { bounds, transformShape } from "../model/geometry";
+import { t, messageText, errorText } from "../i18n";
 const props = defineProps<{ controller?: Controller }>();
 const editor = props.controller ?? defaultEditor;
 const revision = useEditorSelector(editor, editor.snapshot);
@@ -169,7 +170,8 @@ function unitsFor(item: (typeof items.value)[number], text: string): UnitMode {
 const valueOf = (item: (typeof items.value)[number], text: string) =>
   parseFieldValue(text, ["Angle", "Sweep"].includes(item.key) ? "number" : unitsFor(item, text), editor.variableScope.values) ?? NaN;
 function linkError(item: (typeof items.value)[number]) {
-  return linkable(item) ? null : unlinkableError(draft.value);
+  const error = linkable(item) ? null : unlinkableError(draft.value);
+  return error && messageText(error);
 }
 function input(item: (typeof items.value)[number], event: Event) {
   draft.value = (event.target as HTMLInputElement).value;
@@ -215,10 +217,10 @@ async function confirm(item: (typeof items.value)[number]) {
     (signedHeight ? value === 0 : !signed && value <= 0)
   ) {
     error.value = signedHeight
-      ? "Enter a nonzero finite measurement"
+      ? t("construction.nonzero")
       : signed
-        ? "Enter a finite measurement"
-        : "Enter a positive finite measurement";
+        ? t("construction.finite")
+        : t("construction.positive");
     return;
   }
   const link = edgeLink(item);
@@ -230,7 +232,7 @@ async function confirm(item: (typeof items.value)[number]) {
     // a plain number unlinks. Unlinked sides keep scaling with plain numbers below.
     const applied = await editor.editProperty(item.shape.id, link.property, value, usesVariables ? text : null, unitsFor(item, text));
     if (!applied) {
-      error.value = "Unlock the object or finish the active tool to edit it";
+      error.value = t("construction.locked");
       return;
     }
   } else if (item.shape) {
@@ -242,7 +244,7 @@ async function confirm(item: (typeof items.value)[number]) {
     try {
       next = editEdge(shape, item.index, value);
     } catch (cause) {
-      error.value = String(cause);
+      error.value = errorText(cause);
       return;
     }
     next ??= transformShape(shape, {
@@ -352,7 +354,7 @@ function style(item: (typeof items.value)[number]) {
   <div ref="root" class="construction-measurements" data-hint-edit="measurement">
     <label v-for="item in items" :key="item.id" :style="style(item)">
       <span v-if="item.key" class="measurement-name">{{
-        item.key === "Angle" ? "Direction" : item.key
+        item.key === "Angle" ? $t("construction.direction") : $t(`construction.fields.${item.key}`)
       }}</span>
       <input
         v-numeric-wheel="['Angle', 'Sweep'].includes(item.key) ? 'number' : editor.units"
@@ -360,8 +362,8 @@ function style(item: (typeof items.value)[number]) {
         :readonly="!!editor.gesture || (!item.key && !item.shape)"
         type="text"
         step="any"
-        :aria-label="item.key || 'Edge length'"
-        :title="edgeLink(item)?.binding ? `Linked to ${edgeLink(item)!.binding!.expression}` : undefined"
+        :aria-label="item.key ? $t(`construction.fields.${item.key}`) : $t('construction.edgeLength')"
+        :title="edgeLink(item)?.binding ? $t('field.linkedTo', { formula: edgeLink(item)!.binding!.expression }) : undefined"
         :value="shown(item)"
         :class="{ 'linked-edge': !!edgeLink(item)?.binding }"
         :style="edgeLink(item)?.binding ? { width: `${Math.max(8, shown(item).length + 2)}ch` } : undefined"

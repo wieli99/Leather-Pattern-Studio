@@ -7,16 +7,16 @@ const { status, busy, error, choose, clear } = useProjectsFolder();
 const shortName = computed(() => (status.value?.name ? `…/${status.value.name}` : status.value?.path ?? ""));
 </script>
 <template>
-  <section class="projects-folder" aria-label="Projects folder">
-    <span class="projects-folder-title">Projects folder</span>
+  <section class="projects-folder" :aria-label="$t('projectsFolder.title')">
+    <span class="projects-folder-title">{{ $t("projectsFolder.title") }}</span>
     <div class="projects-folder-row">
       <span v-if="status" class="projects-folder-name" :title="status.path">{{ shortName }}</span>
-      <span v-else class="projects-folder-name projects-folder-unset" title="Open and Save use file dialogs">Not set</span>
+      <span v-else class="projects-folder-name projects-folder-unset" :title="$t('projectsFolder.notSetTitle')">{{ $t("projectsFolder.notSet") }}</span>
       <button
         type="button"
         :disabled="busy"
-        :aria-label="status ? 'Change projects folder' : 'Choose projects folder'"
-        :title="status ? 'Change projects folder' : 'Choose projects folder'"
+        :aria-label="status ? $t('projectsFolder.change') : $t('projectsFolder.choose')"
+        :title="status ? $t('projectsFolder.change') : $t('projectsFolder.choose')"
         @click="choose()"
       >
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -29,8 +29,8 @@ const shortName = computed(() => (status.value?.name ? `…/${status.value.name}
         v-if="status"
         type="button"
         :disabled="busy"
-        aria-label="Clear projects folder"
-        title="Clear projects folder (its files are kept)"
+        :aria-label="$t('projectsFolder.clear')"
+        :title="$t('projectsFolder.clearTitle')"
         @click="clear()"
       >
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -40,7 +40,7 @@ const shortName = computed(() => (status.value?.name ? `…/${status.value.name}
       </button>
     </div>
     <p v-if="status && !status.available" class="projects-folder-warning" role="status">
-      Folder unavailable. Reconnect its drive or choose it again.
+      {{ $t("projectsFolder.unavailable") }}
     </p>
     <p v-if="error" class="projects-folder-warning" role="status">{{ error }}</p>
   </section>

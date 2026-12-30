@@ -31,6 +31,9 @@ test("migrates old pieces and preserves stitching metadata", () => {
   expect(d.shapes[0].points[1]).toEqual({ x: 52, y: 23 });
   expect(d.shapes[0].legacyStitch).toEqual({ offset: 2, spacing: 3 });
   expect(d.shapes[0].rotation).toBe(0);
+  expect(d.shapes[0].name).toBe("Rounded piece");
+  const legacy = JSON.stringify({ version: 1, pieces: [{ id: "a", x: 0, y: 0, width: 5, height: 5, radius: 0, stitch: 0, spacing: 1 }] });
+  expect(parseProject(legacy, { legacyPieceName: "Teil" }).shapes[0].name).toBe("Teil");
 });
 const line = {
   id: "a",

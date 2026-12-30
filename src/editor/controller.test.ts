@@ -4296,7 +4296,7 @@ describe("Calibrate image", () => {
     e.selected = ["img"];
     expect(e.canCalibrateImage).toBe(true);
     e.document = { ...e.document, shapes: [{ ...image, bindings: [{ property: "width", expression: "w" } as never] }, rect] };
-    expect(e.calibrationUnavailable).toMatch(/Unlink/);
+    expect(e.calibrationUnavailable).toBe("unlinkVariables");
     expect(e.canCalibrateImage).toBe(false);
   });
   test("picks two points, previews from the original and applies one undo step", async () => {
@@ -4533,5 +4533,69 @@ describe("desktop file conflicts", () => {
     e.fileBusy = false;
     await e.save();
     expect(e.saveConflict?.reason).toBe("changed");
+  });
+});
+
+describe("plugin tools", () => {
+  const square = (id: string, x = 0) => ({ id, name: id, kind: "rectangle" as const, points: [{ x, y: 0 }, { x: x + 10, y: 10 }], radius: 0, rotation: 0 });
+  async function start(e: Controller) {
+    await e.commit({ ...e.document, shapes: [square("a")] });
+    e.selected = ["a"];
+  }
+  test("preview from the unchanged project and commit one undo step on Apply", async () => {
+    const e = editor();
+    await start(e);
+    let count = 2;
+    e.activatePluginTool("p/t", (doc) => ({ ...doc, shapes: [...doc.shapes, ...Array.from({ length: count }, (_, i) => square(`n${i}`, 20 * (i + 1)))] }));
+    expect(e.toolSession).toBe("plugin");
+    expect(e.preview!.shapes).toHaveLength(3);
+    count = 1;
+    e.refreshPluginTool();
+    expect(e.preview!.shapes).toHaveLength(2);
+    expect(e.document.shapes).toHaveLength(1);
+    const revision = e.revision;
+    await e.applyToolSession();
+    expect([e.toolSession, e.revision, e.selected]).toEqual([null, revision + 1, ["n0"]]);
+    await e.transact("undo");
+    expect(e.document.shapes.map((s) => s.id)).toEqual(["a"]);
+  });
+  test("errors and invalid geometry block Apply, and Cancel restores the selection", async () => {
+    const e = editor();
+    await start(e);
+    let fail = true;
+    e.activatePluginTool("p/t", (doc) => {
+      if (fail) throw Error("Too wide");
+      return { ...doc, shapes: [...doc.shapes, square("b", NaN)] };
+    });
+    expect([e.pluginTool!.error, e.canApplyPluginTool, e.preview]).toEqual(["Too wide", false, null]);
+    fail = false;
+    e.refreshPluginTool();
+    expect(e.pluginTool!.error).not.toBe("");
+    expect(e.canApplyPluginTool).toBe(false);
+    const revision = e.revision;
+    await e.applyPluginTool();
+    e.cancel();
+    expect([e.revision, e.pluginTool, e.preview, e.selected]).toEqual([revision, null, null, ["a"]]);
+  });
+  test("a competing commit or undo closes the tool", async () => {
+    const e = editor();
+    await start(e);
+    e.activatePluginTool("p/t", (doc) => doc);
+    await e.commit({ ...e.document, shapes: [square("a", 5)] });
+    expect(e.pluginTool).toBeNull();
+    e.activatePluginTool("p/t", (doc) => doc);
+    await e.transact("undo");
+    expect(e.pluginTool).toBeNull();
+  });
+  test("right-click applies, and canvas clicks keep the selection", async () => {
+    const e = editor();
+    await start(e);
+    e.activatePluginTool("p/t", (doc) => ({ ...doc, shapes: [...doc.shapes, square("b", 20)] }));
+    e.pointerDown({ x: 700, y: 600 }, 0, false, false);
+    expect([e.selected, e.toolSession]).toEqual([["a"], "plugin"]);
+    expect(e.canStyle).toBe(false);
+    e.pointerDown({ x: 700, y: 600 }, 2, false, false);
+    await e.transactionQueue;
+    await vi.waitFor(() => expect(e.document.shapes).toHaveLength(2));
   });
 });

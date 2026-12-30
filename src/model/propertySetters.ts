@@ -25,27 +25,26 @@ export type PropertyId =
   | "measurementOffset";
 
 type PropertyInfo = {
-  label: string;
   kind: "length" | "number";
   min?: number;
   max?: number;
   integer?: boolean;
 };
 export const PROPERTIES: Record<PropertyId, PropertyInfo> = {
-  x: { label: "Position X", kind: "length" },
-  y: { label: "Position Y", kind: "length" },
-  width: { label: "Width", kind: "length", min: 0.001 },
-  height: { label: "Height", kind: "length", min: 0.001 },
-  radius: { label: "Radius", kind: "length", min: 0.001 },
-  sweep: { label: "Sweep", kind: "number", min: -360, max: 360 },
-  rotation: { label: "Rotation", kind: "number" },
-  strokeWidth: { label: "Outline width", kind: "length", min: 0.001 },
-  headSize: { label: "Head size", kind: "length", min: 0.001 },
-  indicatorSize: { label: "Size", kind: "length", min: 0.001 },
-  fontSize: { label: "Font size", kind: "length" },
-  lineSpacing: { label: "Line spacing", kind: "number" },
-  measurementSections: { label: "Sections", kind: "number", min: 1, max: 100, integer: true },
-  measurementOffset: { label: "Offset", kind: "length" },
+  x: { kind: "length" },
+  y: { kind: "length" },
+  width: { kind: "length", min: 0.001 },
+  height: { kind: "length", min: 0.001 },
+  radius: { kind: "length", min: 0.001 },
+  sweep: { kind: "number", min: -360, max: 360 },
+  rotation: { kind: "number" },
+  strokeWidth: { kind: "length", min: 0.001 },
+  headSize: { kind: "length", min: 0.001 },
+  indicatorSize: { kind: "length", min: 0.001 },
+  fontSize: { kind: "length" },
+  lineSpacing: { kind: "number" },
+  measurementSections: { kind: "number", min: 1, max: 100, integer: true },
+  measurementOffset: { kind: "length" },
 };
 export const isPropertyId = (id: string): id is PropertyId => id in PROPERTIES;
 
@@ -81,13 +80,14 @@ export function getProperty(s: Shape, id: PropertyId): number | null {
   }
 }
 
-/** Range check shared by fields and variable-driven updates. */
-export function propertyValueError(id: PropertyId, value: number): string | null {
+/** The range rule a value breaks, and its limit; shared by fields and variable-driven updates. */
+export type PropertyRangeError = { rule: "finite" | "whole" } | { rule: "min" | "max"; limit: number };
+export function propertyValueError(id: PropertyId, value: number): PropertyRangeError | null {
   const p = PROPERTIES[id];
-  if (!Number.isFinite(value)) return "must be a finite number";
-  if (p.integer && !Number.isInteger(Math.round(value * 1e9) / 1e9)) return "must be a whole number";
-  if (p.min !== undefined && value < p.min) return `must be ≥ ${p.min}`;
-  if (p.max !== undefined && value > p.max) return `must be ≤ ${p.max}`;
+  if (!Number.isFinite(value)) return { rule: "finite" };
+  if (p.integer && !Number.isInteger(Math.round(value * 1e9) / 1e9)) return { rule: "whole" };
+  if (p.min !== undefined && value < p.min) return { rule: "min", limit: p.min };
+  if (p.max !== undefined && value > p.max) return { rule: "max", limit: p.max };
   return null;
 }
 

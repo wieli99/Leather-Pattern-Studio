@@ -15,6 +15,9 @@ Save any accessible work before reloading. If startup reports an error or times 
 ## A tool or property is disabled
 Check whether the selection is locked or incompatible with the tool. Finish or cancel active drawings, transforms, or stitch sessions before changing properties. Use Model to edit source geometry.
 
+## A plugin fails or blocks the editor
+Press Ctrl/⌘+Alt+Shift+P to reload without plugins, then turn off or remove the plugin under **Settings → Plugins → Manage…**. See [If a plugin causes problems](#plugins/if-a-plugin-causes-problems).
+
 ## Recovery is unavailable
 Save project files regularly. Browser storage access and persistence depend on browser settings.
 

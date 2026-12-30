@@ -16,7 +16,7 @@ const emit = defineEmits<{ choose: [number] }>();
     <DropdownMenuTrigger
       class="preset-arrow"
       :disabled="disabled"
-      :aria-label="`${label} presets`"
+      :aria-label="$t('stitch.presets', { label })"
       >▾</DropdownMenuTrigger
     >
     <DropdownMenuPortal

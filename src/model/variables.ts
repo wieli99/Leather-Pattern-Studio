@@ -2,6 +2,7 @@ import { bakeOnce, editableNumber, formulaReferences, parseExpression, REFERENCE
 import { toMillimetres, type UnitMode } from "./units";
 import type { Variable } from "../generated/Variable";
 import type { BindingUnit } from "../generated/BindingUnit";
+import { modelMessage, type ModelMessage } from "./message";
 export type { Variable, BindingUnit };
 
 /** Resolved values: numbers are plain (unitless), text verbatim. */
@@ -11,7 +12,7 @@ export type VariableValue =
 export type VariableScope = {
   values: Map<string, VariableValue>;
   /** Variable id → reason it could not be resolved. */
-  errors: Map<string, string>;
+  errors: Map<string, ModelMessage>;
 };
 
 export const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -53,23 +54,23 @@ export function detectKind(value: string, variables: readonly Variable[] | undef
 
 export function resolveVariables(variables: readonly Variable[] | undefined): VariableScope {
   const values = new Map<string, VariableValue>(),
-    errors = new Map<string, string>(),
+    errors = new Map<string, ModelMessage>(),
     byName = new Map((variables ?? []).map((v) => [v.name, v])),
     visiting = new Set<string>();
   function resolve(v: Variable): boolean {
     if (values.has(v.name)) return true;
     if (errors.has(v.id)) return false;
     if (visiting.has(v.name)) {
-      errors.set(v.id, `${v.name} refers to itself`);
+      errors.set(v.id, modelMessage("variable.selfReference", { name: v.name }));
       return false;
     }
     visiting.add(v.name);
     for (const name of formulaReferences(v.value)) {
       const dependency = byName.get(name);
-      if (!dependency) errors.set(v.id, `Unknown variable ${name}`);
+      if (!dependency) errors.set(v.id, modelMessage("variable.unknown", { name }));
       // Text may use any variable; numbers only use numbers.
-      else if (v.kind === "number" && dependency.kind === "text") errors.set(v.id, `${name} is text`);
-      else if (!resolve(dependency)) errors.set(v.id, errors.get(v.id) ?? `${name} is invalid`);
+      else if (v.kind === "number" && dependency.kind === "text") errors.set(v.id, modelMessage("variable.isText", { name }));
+      else if (!resolve(dependency)) errors.set(v.id, errors.get(v.id) ?? modelMessage("variable.invalidDependency", { name }));
       if (errors.has(v.id)) break;
     }
     visiting.delete(v.name);
@@ -80,7 +81,7 @@ export function resolveVariables(variables: readonly Variable[] | undefined): Va
     }
     const value = parseExpression(v.value, true, numberOf(values));
     if (value === null) {
-      errors.set(v.id, "Enter a valid formula");
+      errors.set(v.id, modelMessage("variable.invalidFormula"));
       return false;
     }
     values.set(v.name, { kind: "number", value });
@@ -126,10 +127,9 @@ export function nextVariableName(variables: readonly Variable[] | undefined, bas
 }
 
 /** Validation message for a proposed name, or null when it is usable. */
-export function variableNameError(name: string, variables: readonly Variable[] | undefined, id?: string): string | null {
-  if (!VARIABLE_NAME.test(name) || name.length > 64)
-    return "Use letters, digits and _; start with a letter or _";
-  if ((variables ?? []).some((v) => v.name === name && v.id !== id)) return `${name} already exists`;
+export function variableNameError(name: string, variables: readonly Variable[] | undefined, id?: string): ModelMessage | null {
+  if (!VARIABLE_NAME.test(name) || name.length > 64) return modelMessage("variable.invalidName");
+  if ((variables ?? []).some((v) => v.name === name && v.id !== id)) return modelMessage("variable.nameExists", { name });
   return null;
 }
 
@@ -185,7 +185,7 @@ export function bakeFormula(text: string, values: Map<string, VariableValue>): s
  * Fields that cannot stay linked accept only one-time `{=name}` values. Returns the
  * message for a linked `{name}` typed there, or null.
  */
-export function unlinkableError(text: string): string | null {
+export function unlinkableError(text: string): ModelMessage | null {
   const name = formulaReferences(text)[0];
-  return name ? `Use {=${name}} here: this field does not stay linked` : null;
+  return name ? modelMessage("variable.notLinkable", { reference: `{=${name}}` }) : null;
 }

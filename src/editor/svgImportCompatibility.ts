@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 const adobeNamespaces = new Map([
   ["ns_extend", "http://ns.adobe.com/Extensibility/1.0/"],
   ["ns_ai", "http://ns.adobe.com/AdobeIllustrator/10.0/"],
@@ -23,11 +24,11 @@ export function prepareSvgXml(text: string): string {
           return "";
         },
       );
-      if (remaining.trim()) throw Error("Only Adobe SVG namespace entities are supported");
+      if (remaining.trim()) throw Error(t("svgImport.errors.entities"));
       return "";
     },
   );
-  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw Error("Unsupported SVG document declaration");
+  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw Error(t("svgImport.errors.doctype"));
   if (!entities.size) return text;
   // Match complete tags and attributes so text, comments and other values stay inert.
   return text.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<[A-Za-z_][\w:.-]*(?:[^<>"']|"[^"]*"|'[^']*')*>/g, tag => {
@@ -94,7 +95,7 @@ function svgCssPropertyNames(css: string): string[] {
 export function rejectSvgGeometryCss(css: string) {
   for (const name of svgCssPropertyNames(css)) {
     if (geometryProperties.has(name.toLowerCase().replace(/^-(?:webkit|moz|ms|o)-/, "")))
-      throw Error(`Editable SVG cannot apply CSS “${name}”. Use SVG geometry attributes or choose Import as image.`);
+      throw Error(t("svgImport.errors.css", { property: name }));
   }
 }
 
@@ -109,9 +110,9 @@ const visibilityProperties = new Set([
 
 function rejectIgnoredSvgEffects(css: string) {
   if (svgCssPropertyNames(css).some(isSvgEffectProperty))
-    throw Error("Editable SVG cannot resolve CSS clipping, masking, or filters. Simplify the stylesheet or choose Import as image.");
+    throw Error(t("svgImport.errors.cssClipping"));
   if (svgCssPropertyNames(css).some(name => visibilityProperties.has(name.toLowerCase())))
-    throw Error("Editable SVG cannot resolve CSS visibility. Simplify the stylesheet or choose Import as image.");
+    throw Error(t("svgImport.errors.cssVisibility"));
 }
 
 function svgEncodingDeclaration(text: string): string | undefined {
@@ -130,7 +131,7 @@ function decodeSvgBytes(bytes: Uint8Array, encoding: string): string {
   try {
     return new TextDecoder(encoding, { fatal: true }).decode(bytes);
   } catch {
-    throw Error(`SVG contains invalid ${encoding.toUpperCase()} bytes. Save it with the correct encoding and try again.`);
+    throw Error(t("svgImport.errors.invalidBytes", { encoding: encoding.toUpperCase() }));
   }
 }
 
@@ -139,7 +140,7 @@ export async function readSvgText(file: File): Promise<string> {
   const [a, b, c, d] = bytes;
   if ((a === 0 && b === 0 && c === 0xfe && d === 0xff) ||
       (a === 0xff && b === 0xfe && c === 0 && d === 0))
-    throw Error("Unsupported SVG encoding: UTF-32. Save the SVG as UTF-8 and try again.");
+    throw Error(t("svgImport.errors.encoding", { encoding: "UTF-32" }));
 
   const utf16 = (a === 0xff && b === 0xfe) || (a === 0x3c && b === 0) ? "utf-16le"
     : (a === 0xfe && b === 0xff) || (a === 0 && b === 0x3c) ? "utf-16be" : undefined;
@@ -147,7 +148,7 @@ export async function readSvgText(file: File): Promise<string> {
     const text = decodeSvgBytes(bytes, utf16);
     const declared = svgEncodingDeclaration(text);
     if (declared && declared !== "utf-16" && declared !== utf16)
-      throw Error("SVG encoding declaration conflicts with the UTF-16 file bytes.");
+      throw Error(t("svgImport.errors.utf16Conflict"));
     return text;
   }
 
@@ -164,9 +165,9 @@ export async function readSvgText(file: File): Promise<string> {
   const declared = svgEncodingDeclaration(decodeSvgBytes(bytes.subarray(start, end), "iso-8859-1"));
   const encoding = !declared || declared === "utf8" ? "utf-8" : declared;
   if (utf8Bom && encoding !== "utf-8")
-    throw Error("SVG encoding declaration conflicts with the UTF-8 byte-order mark.");
+    throw Error(t("svgImport.errors.utf8Conflict"));
   if (!["utf-8", "iso-8859-1", "windows-1252"].includes(encoding))
-    throw Error(`Unsupported SVG encoding: ${encoding}. Save the SVG as UTF-8 and try again.`);
+    throw Error(t("svgImport.errors.encoding", { encoding }));
   return decodeSvgBytes(bytes, encoding);
 }
 
@@ -226,30 +227,30 @@ export function svgClassStyles(
     if (element.hasAttribute("media") || css.includes("@") || /\{[^}]*\{/.test(css) ||
         (element.hasAttribute("type") && element.getAttribute("type") !== "text/css")) {
       rejectIgnoredSvgEffects(css);
-      warn("Unsupported SVG stylesheet conditions or at-rules");
+      warn(t("svgImport.warnings.stylesheetRules"));
       continue;
     }
     const blocks = css.split("}");
     const remainder = blocks.pop();
     if (remainder?.trim()) {
       rejectIgnoredSvgEffects(remainder);
-      warn("Unsupported SVG stylesheet syntax");
+      warn(t("svgImport.warnings.stylesheetSyntax"));
     }
     for (const block of blocks) {
       const brace = block.indexOf("{");
       if (brace === -1) {
         rejectIgnoredSvgEffects(block);
-        warn("Unsupported SVG stylesheet syntax");
+        warn(t("svgImport.warnings.stylesheetSyntax"));
         continue;
       }
       const selectors = block.slice(0, brace).split(",").map(selector => /^\.([\w-]+)$/.exec(selector.trim()));
       if (selectors.some(selector => !selector)) {
         rejectIgnoredSvgEffects(block);
-        warn("Unsupported SVG stylesheet selector");
+        warn(t("svgImport.warnings.stylesheetSelector"));
         continue;
       }
       const declarations = svgDeclarations(block.slice(brace + 1), supported,
-        () => warn("Unsupported SVG stylesheet declaration"));
+        () => warn(t("svgImport.warnings.stylesheetDeclaration")));
       for (const [key, declaration] of declarations) {
         const rule = { key, ...declaration, order: order++ };
         for (const selector of selectors) {
@@ -289,11 +290,11 @@ export function svgSwitchBranch(element: Element, warn: (message: string) => voi
     const active = svgCondition(child);
     if (active === true) return child;
     if (active === undefined) {
-      warn("Omitted SVG switch with an unsupported branch condition");
+      warn(t("svgImport.warnings.switchCondition"));
       return;
     }
   }
-  warn("Omitted SVG switch without active artwork");
+  warn(t("svgImport.warnings.switchEmpty"));
 }
 
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onUnmounted, nextTick } from "vue";
+import { errorText } from "../i18n";
 import {
   DialogRoot,
   DialogPortal,
@@ -79,7 +80,7 @@ async function build() {
     await nextTick();
     await paint();
   } catch (reason) {
-    if (token === generation) error.value = String(reason);
+    if (token === generation) error.value = errorText(reason);
   } finally {
     if (token === generation) busy.value = false;
   }
@@ -134,7 +135,7 @@ async function paint() {
       token === renderGeneration &&
       !String(reason).includes("RenderingCancelled")
     )
-      error.value = String(reason);
+      error.value = errorText(reason);
   }
 }
 watch(
@@ -165,54 +166,53 @@ onUnmounted(() => {
     ><DialogPortal
       ><DialogOverlay class="print-dialog-overlay" /><DialogContent
         class="print-dialog export-dialog"
-        aria-label="Export print layout"
-        ><DialogTitle>Export print layout</DialogTitle
+        :aria-label="$t('printExport.title')"
+        ><DialogTitle>{{ $t("printExport.title") }}</DialogTitle
         ><DialogDescription
-          >Generated pages at actual size. Print PDF at 100%, without fitting to
-          page.</DialogDescription
+          >{{ $t("printExport.description") }}</DialogDescription
         >
         <div class="export-controls">
           <label
-            >Format
-            <select v-model="format" aria-label="Format">
+            >{{ $t("printExport.format") }}
+            <select v-model="format" :aria-label="$t('printExport.format')">
               <option value="pdf">PDF</option>
               <option value="svg">SVG</option>
-              <option value="dxf">DXF (cutting layers)</option>
-              <option value="png">PNG (300 DPI)</option>
+              <option value="dxf">{{ $t("printExport.formats.dxf") }}</option>
+              <option value="png">{{ $t("printExport.formats.png") }}</option>
             </select></label
           ><button
             :disabled="busy || !artifact"
             @click="artifact && downloadArtifact(artifact, (blob, name) => editor.saveExport(blob, name))"
           >
-            Export</button
-          ><DialogClose>Close</DialogClose>
+            {{ $t("printExport.export") }}</button
+          ><DialogClose>{{ $t("common.close") }}</DialogClose>
         </div>
-        <p v-if="format === 'dxf'">One continuous layout in millimetres, with a separate layer for each kind of work. Text, annotations, images and paper decorations are omitted.</p>
-        <div v-if="format === 'dxf'" class="export-controls dxf-layers" role="group" aria-label="DXF layers">
+        <p v-if="format === 'dxf'">{{ $t("printExport.dxfNote") }}</p>
+        <div v-if="format === 'dxf'" class="export-controls dxf-layers" role="group" :aria-label="$t('printExport.dxfLayers')">
           <label v-for="layer in [...dxfLayers].reverse()" :key="layer.id"
             ><input v-model="layers" type="checkbox" :value="layer.id" /><span
               class="layer-swatch"
               :style="{ background: layer.preview }"
               aria-hidden="true"
-            />{{ layer.label }}</label
+            />{{ $t(`printExport.layers.${layer.id}`) }}</label
           >
         </div>
-        <p v-if="busy" role="status">Generating preview…</p>
+        <p v-if="busy" role="status">{{ $t("printExport.generating") }}</p>
         <p v-if="error" role="alert">{{ error }}</p>
         <p v-for="warning in artifact?.warnings ?? []" :key="warning" role="status">{{ warning }}</p>
         <div class="export-controls">
           <button v-if="format !== 'dxf'" :disabled="page === 0 || busy" @click="page--">
-            Previous page</button
-          ><span v-if="format !== 'dxf'">Page {{ page + 1 }} / {{ artifact?.pages.length ?? "…" }}</span
+            {{ $t("printExport.previous") }}</button
+          ><span v-if="format !== 'dxf'">{{ $t("printExport.pageOf", { n: page + 1, total: artifact?.pages.length ?? "…" }) }}</span
           ><button
             v-if="format !== 'dxf'" :disabled="!artifact || page >= artifact.pages.length - 1 || busy"
             @click="page++"
           >
-            Next page</button
+            {{ $t("printExport.next") }}</button
           ><label
-            >Preview zoom
-            <select v-model="zoom" aria-label="Preview zoom">
-              <option :value="0">Fit page</option>
+            >{{ $t("printExport.zoom") }}
+            <select v-model="zoom" :aria-label="$t('printExport.zoom')">
+              <option :value="0">{{ $t("printExport.fit") }}</option>
               <option :value="0.5">50%</option>
               <option :value="1">100%</option>
               <option :value="1.5">150%</option>
@@ -220,7 +220,7 @@ onUnmounted(() => {
           >
         </div>
         <div class="generated-preview">
-          <canvas ref="canvas" aria-label="Generated print preview" />
+          <canvas ref="canvas" :aria-label="$t('printExport.preview')" />
         </div> </DialogContent></DialogPortal
   ></DialogRoot>
 </template>

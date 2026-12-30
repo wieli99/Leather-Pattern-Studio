@@ -8,6 +8,7 @@ import type { StitchGroup } from "./stitchGeometry";
 import type { StitchLink } from "../generated/StitchLink";
 import type { Shape as CoreShape } from "../generated/Shape";
 import type { Point as CorePoint } from "../generated/Point";
+import { ModelError } from "./message";
 export type Point = CorePoint;
 export type Shape = CoreShape;
 export type Tool = "select" | Shape["kind"];
@@ -26,12 +27,16 @@ export type Doc = {
 };
 export const DOCUMENT_VERSION = 25;
 export const emptyDocument = (): Doc => ({ version: DOCUMENT_VERSION, shapes: [] });
-export function parseProject(text: string, options: {frozen?:boolean} = {}): Doc {
+/**
+ * `legacyPieceName` names the rectangles migrated from version 1 projects; the interface passes
+ * it translated, because the model layer holds no interface text.
+ */
+export function parseProject(text: string, options: {frozen?:boolean; legacyPieceName?: string} = {}): Doc {
   if (new TextEncoder().encode(text).length > 10_000_000)
-    throw Error("Project exceeds 10 MB");
+    throw new ModelError("errors.project.tooLarge");
   const input = JSON.parse(text);
   if (!input || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].includes(input.version))
-    throw Error("Unsupported project version");
+    throw new ModelError("errors.project.version");
   let shapes = input.shapes;
   if (input.version === 1) {
     if (!Array.isArray(input.pieces)) throw Error("Invalid legacy project");
@@ -50,7 +55,7 @@ export function parseProject(text: string, options: {frozen?:boolean} = {}): Doc
         throw Error("Invalid legacy piece");
       return {
         id: p.id,
-        name: "Rounded piece",
+        name: options.legacyPieceName ?? "Rounded piece",
         kind: "rectangle",
         points: [
           { x: p.x, y: p.y },
@@ -167,17 +172,17 @@ export function parseProject(text: string, options: {frozen?:boolean} = {}): Doc
     const a = s.points[0],
       b = s.points[s.points.length - 1];
     if (s.points.every((p: Point) => p.x === a.x && p.y === a.y))
-      throw Error("Shape must have positive size");
+      throw new ModelError("errors.shape.positiveSize");
     if (
       ["rectangle", "ellipse"].includes(s.kind) &&
       (a.x === b.x || a.y === b.y)
     )
-      throw Error("Width and height must be positive");
+      throw new ModelError("errors.shape.positiveDimensions");
     if (
       s.kind === "rectangle" &&
       s.radius > Math.min(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) / 2
     )
-      throw Error("Corner radius exceeds half the smaller dimension");
+      throw new ModelError("errors.shape.cornerRadius");
     if (
       s.kind === "arc" &&
       (input.version < 4 ||
@@ -212,7 +217,7 @@ export function parseProject(text: string, options: {frozen?:boolean} = {}): Doc
         Math.abs(m.a * cx + m.c * cy + m.e) + r * Math.hypot(m.a, m.c) > 1e7 ||
         Math.abs(m.b * cx + m.d * cy + m.f) + r * Math.hypot(m.b, m.d) > 1e7
       )
-        throw Error("Transformed coordinate exceeds limit");
+        throw new ModelError("errors.shape.coordinateLimit");
     }
     for (const values of [s.cornerRadii, s.cornerChamfers]) {
       if (values === undefined) continue;
@@ -236,7 +241,7 @@ export function parseProject(text: string, options: {frozen?:boolean} = {}): Doc
         throw Error("Invalid corner radii");
     }
     if (s.cornerChamfers?.some((v: number, i: number) => v > 0 && (s.cornerRadii?.[i] ?? s.radius) > 0))
-      throw Error("Corner cannot be both rounded and chamfered");
+      throw new ModelError("errors.shape.roundedAndChamfered");
     if (
       (s.fillMode !== undefined && !["solid", "skiving", "glueing", "cutout"].includes(s.fillMode)) ||
       (s.strokeColor !== undefined && (typeof s.strokeColor !== "string" || !/^#[0-9a-f]{6}$/i.test(s.strokeColor))) ||
@@ -262,11 +267,11 @@ export function parseProject(text: string, options: {frozen?:boolean} = {}): Doc
       throw Error("Invalid arrowhead size");
     if (s.kind === "size-square") {
       const dx = Math.abs(b.x-a.x), dy = Math.abs(b.y-a.y);
-      if (dx < 1e-9 || Math.abs(dx-dy) > 1e-8*Math.max(1,dx)) throw Error("Size guide must be square");
+      if (dx < 1e-9 || Math.abs(dx-dy) > 1e-8*Math.max(1,dx)) throw new ModelError("errors.shape.sizeGuideSquare");
       if (s.transform) {
         const m = s.transform, x = Math.hypot(m.a,m.b), y = Math.hypot(m.c,m.d);
         if (Math.abs(x-y) > 1e-8*Math.max(x,y) || Math.abs(m.a*m.c+m.b*m.d) > 1e-8*x*y)
-          throw Error("Size guide requires uniform scaling");
+          throw new ModelError("errors.shape.sizeGuideUniform");
       }
     }
     if (s.strokeWidth !== undefined && (!Number.isFinite(s.strokeWidth) || s.strokeWidth <= 0)) throw Error("Invalid outline width");

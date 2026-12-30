@@ -4,6 +4,7 @@ import LengthInput from "./LengthInput.vue";
 import ToolField from "./ToolField.vue";
 import ToolFieldPair from "./ToolFieldPair.vue";
 import type { UnitMode } from "../model/units";
+import { t } from "../i18n";
 /**
  * Numeric fields of a Move, Rotate or Resize popover and the Axes choice; Mirror has only
  * the Axes choice. The owner keeps the values; Model and Print supply their own units and state.
@@ -20,9 +21,9 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ commit: [Field, number]; invalid: [Field]; orientation: ["world" | "local"] }>();
 const fields = computed((): [Field, string][] =>
-  props.tool === "move" ? [["x", `X (${props.unitSymbol})`], ["y", `Y (${props.unitSymbol})`]]
-  : props.tool === "rotate" ? [["angle", "Angle (°)"]]
-  : props.tool === "scale" ? [["sx", "X factor"], ["sy", "Y factor"]]
+  props.tool === "move" ? [["x", t("transform.fields.x", { unit: props.unitSymbol })], ["y", t("transform.fields.y", { unit: props.unitSymbol })]]
+  : props.tool === "rotate" ? [["angle", t("transform.fields.angle")]]
+  : props.tool === "scale" ? [["sx", t("transform.fields.sx")], ["sy", t("transform.fields.sy")]]
   : []);
 </script>
 <template>
@@ -34,10 +35,10 @@ const fields = computed((): [Field, string][] =>
     <LengthInput v-if="tool === 'move'" fixed :units="units" :aria-label="ariaLabels?.[field] ?? label" :value="values[field]" @invalid="emit('invalid', field)" @commit="emit('commit', field, $event)" />
     <LengthInput v-else scalar :step="field === 'angle' ? 1 : undefined" :precision="tool === 'scale' ? 2 : undefined" :aria-label="ariaLabels?.[field] ?? label" :value="values[field]" @invalid="emit('invalid', field)" @commit="emit('commit', field, $event)" />
   </ToolFieldPair>
-  <ToolField v-if="orientation" label="Axes">
+  <ToolField v-if="orientation" :label="$t('transform.axes')">
     <select :value="orientation" @change="emit('orientation', ($event.target as HTMLSelectElement).value as 'world' | 'local')">
-      <option value="world">World</option>
-      <option value="local">Local</option>
+      <option value="world">{{ $t("transform.orientation.world") }}</option>
+      <option value="local">{{ $t("transform.orientation.local") }}</option>
     </select>
   </ToolField>
 </template>

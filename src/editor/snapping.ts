@@ -10,6 +10,7 @@ import {
   distance,
   worldPoints,
 } from "../model/geometry";
+import { t } from "../i18n";
 export type SnapKind =
   | "grid"
   | "vertex"
@@ -19,6 +20,11 @@ export type SnapKind =
   | "edge"
   | "alignment";
 export type SnapCandidate = { point: Point; kind: SnapKind; objectId?: string };
+/** Which line of an object a smart guide follows: a bounds line or a snapped point kind. */
+export type GuideAlignment =
+  | "verticalCenter" | "horizontalCenter" | "leftEdge" | "rightEdge" | "topEdge" | "bottomEdge" | "guideline" | SnapKind;
+/** Canvas label for a snap kind or guide alignment, such as "Endpoint / vertex". */
+export const snapLabel = (kind: GuideAlignment) => t(`snap.kinds.${kind}`);
 export function snapCandidates(shape: Shape): SnapCandidate[] {
   const c = center(shape),
     a = shape.points[0],
@@ -63,10 +69,10 @@ export function snapCandidates(shape: Shape): SnapCandidate[] {
   return candidates;
 }
 
-export function snappedAxes(point: Point): string[] {
-  const axes: string[] = [];
-  if (Math.abs(point.y) < 1e-9) axes.push("X axis");
-  if (Math.abs(point.x) < 1e-9) axes.push("Y axis");
+export function snappedAxes(point: Point): ("x" | "y")[] {
+  const axes: ("x" | "y")[] = [];
+  if (Math.abs(point.y) < 1e-9) axes.push("x");
+  if (Math.abs(point.x) < 1e-9) axes.push("y");
   return axes;
 }
 
@@ -75,7 +81,7 @@ export type SmartGuide = {
   coordinate: number;
   objectId: string;
   bounds: ReturnType<typeof bounds>;
-  alignment: string;
+  alignment: GuideAlignment;
 };
 export function smartSnap(point: Point, shapes: Shape[], tolerance: number) {
   const result = { ...point };
@@ -91,18 +97,18 @@ export function smartSnap(point: Point, shapes: Shape[], tolerance: number) {
         const delta = Math.abs(point[axis] - coordinate);
         if (delta < best) {
           best = delta;
-          const alignment =
+          const alignment: GuideAlignment =
             coordinate === start + size / 2
               ? axis === "x"
-                ? "Vertical center"
-                : "Horizontal center"
+                ? "verticalCenter"
+                : "horizontalCenter"
               : axis === "x"
                 ? coordinate === start
-                  ? "Left edge"
-                  : "Right edge"
+                  ? "leftEdge"
+                  : "rightEdge"
                 : coordinate === start
-                  ? "Top edge"
-                  : "Bottom edge";
+                  ? "topEdge"
+                  : "bottomEdge";
           guide = {
             axis,
             coordinate,
