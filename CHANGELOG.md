@@ -1,5 +1,31 @@
 # Release notes
 
+## 0.6.0 — 2026-12-30
+
+Adds personal plugins, and the interface and manual in German, French, Spanish and Italian.
+
+### New since 0.5.0
+
+- **Plugins:** extend the editor with your own tools, sidebar panels and file formats, or change its interface. A plugin is one JavaScript file: open **Settings → Plugins → Manage…**, click **Install plugin…** and choose the file. Plugins work on the website, offline and in the desktop app, and stay on your device. They have full access to the editor and your projects, so install only plugins you wrote yourself or trust. Without plugins, the editor looks as before.
+  ![A plugin tool previewing overlapping card pockets beside its settings](public/manual/images/plugin-tool.png "focus 45% 60% zoom 1.2")
+- **German, French, Spanish and Italian:** choose the interface language under **Settings → Language**. By default it follows your system. Numbers keep the decimal point in every language.
+  ![Settings with the unit, theme and language choices](public/manual/images/inch-settings.png "focus 52% 70%")
+- **Translated manual:** the **?** manual follows the interface language, offline too. Its screenshots show the English interface.
+- **Write your own plugins:** the [plugin guide](docs/plugins.md) explains how to add tools with live previews and one-step undo, panels, import and export formats, and changes to the interface. The [example plugins](examples/plugins) add card slots, a leather cost calculator, a cut list as CSV and a rearranged workspace.
+- **Recover from a faulty plugin:** press **Ctrl/⌘+Alt+Shift+P** to reload without plugins, then turn off or remove the plugin. Plugins that kept the editor from starting are paused the next time.
+- Fixed: the first visit no longer announces "An update is ready" when there is no update.
+- Fixed: right-clicking a row in the object list no longer changes the selection while a tool such as Offset, Align or Calibrate image is open.
+- **Desktop:** the app's content security policy now lets plugins run and load data over `https:`. Plain `http:` addresses stay blocked.
+
+### Saved-project format
+
+Projects still use **format 25**, so 0.5.0 and 0.6.0 can open each other's projects. Plugins are not saved in project files.
+
+### Known limitations
+
+- Plugins can break when the app is updated, and they cannot rearrange the tools or sidebar on print tabs.
+- The translations have not been reviewed by native speakers yet. Corrections are welcome through **Feedback**.
+
 ## 0.5.0 — 2026-12-11
 
 Adds project variables, align and distribute, segment selection, phone support and a desktop projects folder. From this release, beta versions are numbered without a `-beta` suffix: new features raise the middle number and fixes the last one, until 1.0.0 ends the beta.

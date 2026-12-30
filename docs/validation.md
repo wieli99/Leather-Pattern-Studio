@@ -116,3 +116,35 @@ Not yet performed:
 - Production smoke test after deployment: startup and Wasm loading, the bundled manual offline, project save and open.
 
 These are automated Linux browser-engine results; they do not establish physical operating-system, device or printer compatibility.
+
+## Release 0.6.0 (2026-12-30)
+
+Candidate: version 0.6.0 on `release/0.6.0`, based on `dev` commit a3bde56. The candidate differs from that commit only in the version bump, refreshed manual screenshots and release documentation. Saved projects keep document format 25.
+
+### Automated results
+
+The checks of `tools/dev/run.sh check` passed in the reference environment, with the browser suite split into two parallel parts per engine and the performance benchmarks run on their own afterwards:
+
+- Rust: 58 document tests passed.
+- Unit: 900 tests in 76 files passed; TypeScript checking and the production build passed.
+- Browser, production build: 982 passed and 2 skipped. Chromium passed 330 tests, including the three performance benchmarks; Firefox and WebKit each passed 326 with 1 skipped (native save stub). The benchmarks run on Chromium only. No test failed or was retried.
+- Browser, development server: 84 passed.
+
+The manual screenshots were refreshed and the screenshot check passed all 76 scenarios. All 68 refreshed images change only in the status bar version, which now reads v0.6.0.
+
+The plugin tests install and run plugins under the desktop content security policy in all three engines. GitHub reported no open Dependabot, code-scanning or secret-scanning alerts at preparation time; this is not a complete security audit. CI results are recorded in the checks of the preparation PR.
+
+### Physical and production checks
+
+Performed by the maintainer on Bluefin Linux x86_64, with the Flatpak built by CI from the same source before the version bump: plugins work in the native window, and an installed plugin is still there after restarting the app.
+
+Not yet performed:
+
+- Plugins in the desktop packages on Windows, macOS and Linux ARM64.
+- Review of the German, French, Spanish and Italian interface and manual by native speakers.
+- Physical print scale at 100% on a real printer.
+- Phone and tablet use on real devices, and real trackpad gestures.
+- Update from 0.5.0 to 0.6.0 with unsaved work, on the website and in the desktop app, including the automatic What's new dialog.
+- Production smoke test after deployment: startup and Wasm loading, the bundled manual offline, project save and open.
+
+Browser results come from automated Linux browser engines; they do not establish physical operating-system, device or printer compatibility.
